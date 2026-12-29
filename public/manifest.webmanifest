@@ -1,0 +1,10 @@
+{
+  "name": "Ceper Legends",
+  "short_name": "Ceper 3D",
+  "start_url": ".",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120"
+}
+
