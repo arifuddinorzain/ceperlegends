@@ -38,6 +38,7 @@ import {
   DailyRewardState,
   getDailyRewardState,
 } from '../data/dailyReward';
+import { redeemPromoCode, RedeemCodeResult } from '../data/redeemCodes';
 import { CeperPhysics, CollisionEventInfo } from './CeperPhysics';
 import { CeperCap, CeperController } from './CeperController';
 import { TargetSelectionManager } from './TargetSelectionManager';
@@ -206,6 +207,7 @@ export class GameStateManager {
           tournamentStars: p.tournamentStars ?? {},
           dailyRewardStreak: p.dailyRewardStreak ?? 0,
           dailyRewardLastClaimDate: p.dailyRewardLastClaimDate ?? '',
+          redeemedCodes: Array.isArray(p.redeemedCodes) ? p.redeemedCodes : [],
         };
       }
     } catch {
@@ -222,6 +224,7 @@ export class GameStateManager {
       tournamentStars: {},
       dailyRewardStreak: 0,
       dailyRewardLastClaimDate: '',
+      redeemedCodes: [],
     };
   }
 
@@ -328,6 +331,14 @@ export class GameStateManager {
   public claimDailyRewardToday(): DailyRewardClaimResult {
     const result = claimDailyReward(this.progress);
     if (result.claimed) {
+      this.saveProgress();
+    }
+    return result;
+  }
+
+  public redeemCode(rawCode: string): RedeemCodeResult {
+    const result = redeemPromoCode(this.progress, rawCode);
+    if (result.status === 'success') {
       this.saveProgress();
     }
     return result;

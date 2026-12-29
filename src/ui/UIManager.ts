@@ -5,7 +5,7 @@ import {
   getHighestValueOwnedSkinId,
   pickMostExpensiveOnlineSkinId,
 } from '../data/caps';
-import { ARENAS, getArena } from '../data/environments';
+import { ARENAS, getArena, pickRandomOnlineArenaId } from '../data/environments';
 import {
   getEffectiveTournamentRewardType,
   getTournamentStage,
@@ -62,6 +62,7 @@ export class UIManager {
   private localRematchRequested = false;
   private remoteRematchRequested = false;
   private rematchSecondsLeft = 0;
+  private pendingRematchArenaId: ArenaId | null = null;
   private rematchIntervalId: number | null = null;
   private menuNoticeTimerId: number | null = null;
   private onlineUserCount = 1;
@@ -201,6 +202,61 @@ export class UIManager {
         this.arenaThumbCache.set(k, url);
       }
     });
+  }
+
+  /**
+   * Fast startup warm-up for mobile: only prepares the currently equipped skin so boot is near-instant.
+   */
+  public preloadEssentialAssets(): void {
+    getCapTextures(getCapSkin(this.game.progress.selectedSkinId));
+  }
+
+  /**
+   * Gradually warms menu thumbnails & previews during idle menu frames without stalling gameplay.
+   */
+  public async preloadAssetsInBackground(canProceed: () => boolean): Promise<void> {
+    const waitIdleTurn = () =>
+      new Promise<void>((resolve) => {
+        window.setTimeout(() => resolve(), 65);
+      });
+
+    const waitWhileBusy = async () => {
+      while (!canProceed()) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 400));
+      }
+    };
+
+    const allCapSkins = Array.from(
+      new Map(
+        CAP_SKINS.flatMap((skin) => getCollectionSetSkins(skin.id)).map((s) => [s.id, s])
+      ).values()
+    );
+    for (let i = 0; i < allCapSkins.length; i += 2) {
+      await waitWhileBusy();
+      getCapThumbnailUrl(allCapSkins[i]);
+      if (i + 1 < allCapSkins.length) {
+        getCapThumbnailUrl(allCapSkins[i + 1]);
+      }
+      await waitIdleTurn();
+    }
+
+    for (const arena of ARENAS) {
+      await waitWhileBusy();
+      this.renderArenaThumbnail(arena.id);
+      await waitIdleTurn();
+    }
+
+    for (const variant of ['biasa', 'jamban', 'dekat', 'jauh', 'menimbang'] as PracticeVariant[]) {
+      await waitWhileBusy();
+      this.renderPracticePoster(variant);
+      await waitIdleTurn();
+    }
+
+    for (const playId of ['vs_komputer', 'vs_tournament', 'vs_online'] as const) {
+      await waitWhileBusy();
+      this.renderPlayModePoster(playId);
+      await waitIdleTurn();
+    }
   }
 
   /**
@@ -634,6 +690,15 @@ export class UIManager {
             </span>
             ${dailyState.canClaimToday ? '<span class="daily-alert-dot" aria-label="Boleh dituntut"></span>' : ''}
           </button>
+          <button id="menu-redeem-code" class="btn-daily-topbar btn-redeem-topbar" title="Tebus Kod" aria-label="Tebus Kod">
+            <span class="daily-topbar-icon" aria-hidden="true">
+              <svg width="36" height="36" viewBox="0 0 32 32" fill="none">
+                <path d="M5 9.5C5 8.1 6.1 7 7.5 7H24.5C25.9 7 27 8.1 27 9.5V12.7C25.4 13.1 24.4 14.4 24.4 16C24.4 17.6 25.4 18.9 27 19.3V22.5C27 23.9 25.9 25 24.5 25H7.5C6.1 25 5 23.9 5 22.5V19.3C6.6 18.9 7.6 17.6 7.6 16C7.6 14.4 6.6 13.1 5 12.7V9.5Z" fill="#8b5cf6" stroke="#451a03" stroke-width="1.9" stroke-linejoin="round"/>
+                <path d="M7.5 9H24.5V11.8C22.8 12.6 22 14.2 22 16C22 17.8 22.8 19.4 24.5 20.2V23H7.5V20.2C9.2 19.4 10 17.8 10 16C10 14.2 9.2 12.6 7.5 11.8V9Z" fill="#facc15" stroke="#78350f" stroke-width="1.2"/>
+                <path d="M16 11.8L17.2 14.3L20 14.7L18 16.6L18.5 19.4L16 18.1L13.5 19.4L14 16.6L12 14.7L14.8 14.3L16 11.8Z" fill="#fef08a" stroke="#92400e" stroke-width="1.1" stroke-linejoin="round"/>
+              </svg>
+            </span>
+          </button>
         </div>
         <div class="stats-row">
           <div class="stat-item">
@@ -709,6 +774,10 @@ export class UIManager {
     this.menuEl.querySelector('#menu-daily-reward')!.addEventListener('click', () => {
       this.audio.playUiClick();
       this.openDailyRewardModal();
+    });
+    this.menuEl.querySelector('#menu-redeem-code')!.addEventListener('click', () => {
+      this.audio.playUiClick();
+      this.openRedeemCodeModal();
     });
     const setActiveMenu = (id: string) => {
       this.activeMenuBtnId = id;
@@ -1286,7 +1355,6 @@ export class UIManager {
   private openOnlineLobbyModal(): void {
     this.onlineCtrl.cancelSearch();
     const savedName = this.getSavedPlayerName();
-    const onlineArena = getArena('kelas');
 
     const leafClusterSvg = `
       <svg viewBox="0 0 64 56" width="54" height="48" fill="none" aria-hidden="true">
@@ -1343,13 +1411,13 @@ export class UIManager {
               </label>
               <span id="online-name-warn" class="online-name-warn hidden">⚠ Sila tukar nama dahulu</span>
             </div>
-            <div class="online-arena-chip is-wood-chip">
+            <div class="online-arena-chip is-wood-chip" title="Peta dipilih secara rawak dan disegerakkan untuk kedua-dua pemain">
               <span class="online-arena-icon" aria-hidden="true">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path d="M3 19L9.5 7.5L14.5 14.5L17.5 10.5L21 19H3Z" fill="#fde047" stroke="#261206" stroke-width="1.4" stroke-linejoin="round"/>
                 </svg>
               </span>
-              <strong>${onlineArena.name}</strong>
+              <strong>Arena Rawak</strong>
             </div>
           </div>
 
@@ -1557,7 +1625,7 @@ export class UIManager {
       setSearching1v1(true);
       this.onlineCtrl.startQuickMatch1v1(
         playerName,
-        'kelas',
+        pickRandomOnlineArenaId(),
         bestOnlineSkinId,
         {
           onMatched: onMatchedSession,
@@ -1588,7 +1656,7 @@ export class UIManager {
 
       this.onlineCtrl.createFriendRoom(
         playerName,
-        'kelas',
+        pickRandomOnlineArenaId(),
         bestOnlineSkinId,
         {
           onRoomCreated: (code) => {
@@ -1656,7 +1724,7 @@ export class UIManager {
         codeInput.value,
         playerName,
         bestOnlineSkinId,
-        'kelas',
+        pickRandomOnlineArenaId(),
         {
           onMatched: onMatchedSession,
           onError: (msg) => showFriendsMsg(msg, true),
@@ -2864,7 +2932,7 @@ export class UIManager {
     this.hudEl.classList.remove('hidden');
     const launchArena: ArenaId =
       this.selectedMode === 'vs_online'
-        ? this.onlineCtrl.getSession()?.arenaId ?? 'kelas'
+        ? this.onlineCtrl.getSession()?.arenaId ?? pickRandomOnlineArenaId()
         : this.selectedArena;
     this.game.startGame(
       this.selectedMode,
@@ -3494,6 +3562,144 @@ export class UIManager {
     return '';
   }
 
+  public openRedeemCodeModal(): void {
+    const leafCornerSvg = `
+      <svg class="redeem-leaf-svg" width="54" height="54" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <path d="M12 46C6 30 16 12 36 10C38 28 28 42 12 46Z" fill="#65a30d" stroke="#1a2e05" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="M12 46C20 32 28 22 36 10" stroke="#bef264" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M24 54C26 36 42 24 56 26C52 44 40 54 24 54Z" fill="#84cc16" stroke="#1a2e05" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="M24 54C34 44 44 36 56 26" stroke="#ecfccb" stroke-width="1.7" stroke-linecap="round"/>
+      </svg>`;
+
+    this.modalEl.classList.remove('hidden');
+    this.modalEl.innerHTML = `
+      <div class="redeem-stage" id="redeem-stage" role="dialog" aria-label="Tebus Kod">
+        <div class="daily-topbar-wallet">
+          <div class="end-coin-wallet" id="redeem-coin-wallet" title="Syiling Anda">
+            <span>🪙</span>
+            <span class="coin-wallet-val">${this.game.progress.coins}</span>
+          </div>
+        </div>
+        <div class="redeem-board-wrap">
+          <div class="redeem-leaves is-tl">${leafCornerSvg}</div>
+          <div class="redeem-leaves is-tr">${leafCornerSvg}</div>
+          <div class="redeem-leaves is-bl">${leafCornerSvg}</div>
+          <div class="redeem-leaves is-br">${leafCornerSvg}</div>
+
+          <div class="redeem-header-plank">
+            <span class="redeem-rivet"></span>
+            <h2 class="redeem-header-title">REDEEM A CODE</h2>
+            <span class="redeem-rivet"></span>
+          </div>
+
+          <button id="redeem-close" class="redeem-close-x" type="button" title="Tutup" aria-label="Tutup">✕</button>
+
+          <div class="redeem-board">
+            <span class="redeem-corner-bolt is-tl"></span>
+            <span class="redeem-corner-bolt is-tr"></span>
+            <span class="redeem-corner-bolt is-bl"></span>
+            <span class="redeem-corner-bolt is-br"></span>
+
+            <label class="redeem-label" for="redeem-code-input">ENTER THE CODE BELOW</label>
+
+            <input
+              id="redeem-code-input"
+              class="redeem-input"
+              type="text"
+              maxlength="24"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              placeholder="TAIP KOD..."
+            />
+
+            <div class="redeem-status-msg" id="redeem-status-msg" aria-live="polite"></div>
+
+            <div class="redeem-btn-row">
+              <button id="redeem-codes-btn" class="redeem-action-btn is-purple" type="button">CODES?</button>
+              <button id="redeem-submit-btn" class="redeem-action-btn is-green" type="button">SUBMIT</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const stageEl = this.modalEl.querySelector('#redeem-stage') as HTMLElement;
+    const walletEl = this.modalEl.querySelector('#redeem-coin-wallet') as HTMLElement;
+    const inputEl = this.modalEl.querySelector('#redeem-code-input') as HTMLInputElement;
+    const statusEl = this.modalEl.querySelector('#redeem-status-msg') as HTMLElement;
+    const submitBtn = this.modalEl.querySelector('#redeem-submit-btn') as HTMLButtonElement;
+    const codesBtn = this.modalEl.querySelector('#redeem-codes-btn') as HTMLButtonElement;
+
+    const closeRedeemModal = () => {
+      document.querySelectorAll('.fly-coin, .tap-spark').forEach((el) => el.remove());
+      this.modalEl.classList.add('hidden');
+    };
+
+    this.modalEl.querySelector('#redeem-close')!.addEventListener('click', () => {
+      this.audio.playUiClick();
+      closeRedeemModal();
+    });
+
+    stageEl.addEventListener('click', (e) => {
+      if (e.target === stageEl) {
+        this.audio.playUiClick();
+        closeRedeemModal();
+      }
+    });
+
+    inputEl.addEventListener('input', () => {
+      inputEl.value = inputEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    });
+
+    const setStatus = (msg: string, tone: 'ok' | 'err' | 'hint') => {
+      statusEl.textContent = msg;
+      statusEl.classList.remove('is-ok', 'is-err', 'is-hint');
+      statusEl.classList.add(`is-${tone}`);
+    };
+
+    const handleSubmit = () => {
+      const res = this.game.redeemCode(inputEl.value);
+      if (res.status === 'success') {
+        this.audio.playGiftOpen();
+        setStatus(`CODE SUCCESSFULLY REDEEMED (+${res.coinsEarned} SYILING)`, 'ok');
+        inputEl.value = '';
+        this.spawnTapSparks(submitBtn);
+        requestAnimationFrame(() => {
+          this.launchCoinShower(statusEl, walletEl, res.coinsBefore, res.coinsEarned);
+        });
+        const menuCoinEl = this.menuEl.querySelector('#menu-coin-val');
+        if (menuCoinEl) {
+          menuCoinEl.textContent = `🪙 ${res.coinsAfter}`;
+        }
+        return;
+      }
+
+      this.audio.playKnockout(false);
+      if (res.status === 'already_used') {
+        setStatus('KOD INI SUDAH DITEBUS (SEKALI PAKAI SAHAJA)', 'err');
+      } else if (res.status === 'empty') {
+        setStatus('SILA MASUKKAN KOD TERLEBIH DAHULU', 'err');
+      } else {
+        setStatus('KOD TIDAK SAH!', 'err');
+      }
+    };
+
+    submitBtn.addEventListener('click', handleSubmit);
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        handleSubmit();
+      }
+    });
+
+    codesBtn.addEventListener('click', () => {
+      this.audio.playUiClick();
+      setStatus('KOD BOLEH DITEBUS SEKALI SAHAJA UNTUK SYILING PERCUMA!', 'hint');
+    });
+
+    window.setTimeout(() => inputEl.focus(), 40);
+  }
+
   public openDailyRewardModal(): void {
     const dailyState = this.game.getDailyRewardStatus();
     const smallDays = dailyState.days.slice(0, 6);
@@ -3653,6 +3859,7 @@ export class UIManager {
     this.localRematchRequested = false;
     this.remoteRematchRequested = false;
     this.rematchSecondsLeft = 0;
+    this.pendingRematchArenaId = null;
   }
 
   private showMenuNotice(text: string): void {
@@ -3832,8 +4039,16 @@ export class UIManager {
 
     if (pkt.kind === 'rematch_request') {
       if (this.game.state !== 'GAME_OVER') return;
+      const session = this.onlineCtrl.getSession();
+      if (pkt.arenaId) {
+        this.pendingRematchArenaId = pkt.arenaId;
+      }
       if (this.localRematchRequested) {
-        this.onlineCtrl.sendPacket({ kind: 'rematch_accept' });
+        const nextArena =
+          this.pendingRematchArenaId ??
+          (session?.role === 'host' ? pickRandomOnlineArenaId() : session?.arenaId ?? pickRandomOnlineArenaId());
+        if (session) session.arenaId = nextArena;
+        this.onlineCtrl.sendPacket({ kind: 'rematch_accept', arenaId: nextArena });
         this.audio.playMenimpangSuccess();
         this.startOnlineRematch();
         return;
@@ -3850,6 +4065,10 @@ export class UIManager {
 
     if (pkt.kind === 'rematch_accept') {
       if (this.game.state !== 'GAME_OVER') return;
+      const session = this.onlineCtrl.getSession();
+      if (session) {
+        session.arenaId = pkt.arenaId ?? this.pendingRematchArenaId ?? session.arenaId;
+      }
       this.audio.playMenimpangSuccess();
       this.startOnlineRematch();
       return;
@@ -4222,18 +4441,29 @@ export class UIManager {
           return;
         }
         if (!session.isLiveRemote) {
+          session.arenaId = pickRandomOnlineArenaId();
           this.startOnlineRematch();
           return;
         }
         if (this.localRematchRequested) return;
         if (this.remoteRematchRequested) {
-          this.onlineCtrl.sendPacket({ kind: 'rematch_accept' });
+          const nextArena =
+            this.pendingRematchArenaId ??
+            (session.role === 'host' ? pickRandomOnlineArenaId() : session.arenaId);
+          session.arenaId = nextArena;
+          this.onlineCtrl.sendPacket({ kind: 'rematch_accept', arenaId: nextArena });
           this.audio.playMenimpangSuccess();
           this.startOnlineRematch();
           return;
         }
         this.localRematchRequested = true;
-        this.onlineCtrl.sendPacket({ kind: 'rematch_request' });
+        const proposedArena =
+          session.role === 'host' ? pickRandomOnlineArenaId() : undefined;
+        if (proposedArena) {
+          this.pendingRematchArenaId = proposedArena;
+          session.arenaId = proposedArena;
+        }
+        this.onlineCtrl.sendPacket({ kind: 'rematch_request', arenaId: proposedArena });
         this.startRematchCountdown(5);
         return;
       }

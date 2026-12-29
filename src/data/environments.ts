@@ -134,3 +134,10 @@ export const ONLINE_CLASSROOM_ARENA: ArenaDefinition = ARENAS[4];
 export function getArena(id: ArenaId): ArenaDefinition {
   return ARENAS.find((a) => a.id === id) ?? ARENAS[0];
 }
+
+/** Picks a random arena across all available maps for synced Online / VS Friends matches. */
+export function pickRandomOnlineArenaId(rng: () => number = Math.random): ArenaId {
+  const raw = Math.floor(rng() * ARENAS.length);
+  const idx = Math.max(0, Math.min(ARENAS.length - 1, Number.isFinite(raw) ? raw : 0));
+  return ARENAS[idx].id;
+}

@@ -123,8 +123,8 @@ export type OnlineGamePacket =
       hostScore: number;
       guestScore: number;
     }
-  | { kind: 'rematch_request' }
-  | { kind: 'rematch_accept' }
+  | { kind: 'rematch_request'; arenaId?: ArenaId }
+  | { kind: 'rematch_accept'; arenaId?: ArenaId }
   | { kind: 'rematch_decline' }
   | { kind: 'chat_sticker'; stickerId: OnlineStickerId; senderName: string }
   | { kind: 'opponent_left' };
@@ -251,6 +251,7 @@ export interface PlayerProgress {
   tournamentStars: Record<number, number>;
   dailyRewardStreak?: number;
   dailyRewardLastClaimDate?: string;
+  redeemedCodes?: string[];
 }
 
 export type RewardType = 'coins' | 'secret' | 'skin';

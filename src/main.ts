@@ -51,7 +51,7 @@ async function bootstrap(): Promise<void> {
     powerPreference: 'high-performance',
   });
   renderer.setPixelRatio(
-    isMobile ? Math.min(window.devicePixelRatio || 1, 1.15) : Math.min(window.devicePixelRatio || 1, 2)
+    isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2)
   );
   renderer.setSize(initialView.width, initialView.height);
   renderer.shadowMap.enabled = true;
@@ -106,23 +106,30 @@ async function bootstrap(): Promise<void> {
   );
 
   uiMgr = new UIManager(uiRoot, gameMgr, cameraCtrl, audio);
-  try {
-    const modePosters = capturePlayModePosters(renderer);
-    uiMgr.setPlayModePosters(modePosters);
-    const practicePosters = capturePracticePosters(renderer);
-    uiMgr.setPracticePosters(practicePosters);
-    const arenaPosters = captureArenaPosters(renderer);
-    uiMgr.setArenaPosters(arenaPosters);
-  } catch (err) {
-    console.warn('Skipped 3D menu snapshots:', err);
+  if (!isMobile) {
+    try {
+      const modePosters = capturePlayModePosters(renderer);
+      uiMgr.setPlayModePosters(modePosters);
+      const practicePosters = capturePracticePosters(renderer);
+      uiMgr.setPracticePosters(practicePosters);
+      const arenaPosters = captureArenaPosters(renderer);
+      uiMgr.setArenaPosters(arenaPosters);
+    } catch (err) {
+      console.warn('Skipped 3D menu snapshots:', err);
+    }
   }
   gameMgr.enterIdleMenu();
 
   try {
-    await uiMgr.preloadAssets((done, total) => {
-      const pct = 45 + Math.round((done / Math.max(1, total)) * 55);
-      setBootProgress(pct, `Menyediakan koleksi & arena (${pct}%)...`);
-    });
+    if (isMobile) {
+      setBootProgress(82, 'Menyediakan permainan...');
+      uiMgr.preloadEssentialAssets();
+    } else {
+      await uiMgr.preloadAssets((done, total) => {
+        const pct = 45 + Math.round((done / Math.max(1, total)) * 55);
+        setBootProgress(pct, `Menyediakan koleksi & arena (${pct}%)...`);
+      });
+    }
   } finally {
     setBootProgress(100, 'Sedia dimainkan!');
     if (bootLoader) {
@@ -130,10 +137,16 @@ async function bootstrap(): Promise<void> {
       window.setTimeout(() => {
         bootLoader.remove();
         uiMgr.maybeShowDailyRewardOnLaunch();
-      }, 380);
+      }, 260);
     } else {
       uiMgr.maybeShowDailyRewardOnLaunch();
     }
+  }
+
+  if (isMobile) {
+    window.setTimeout(() => {
+      void uiMgr.preloadAssetsInBackground(() => gameMgr.state === 'IDLE');
+    }, 650);
   }
 
   const syncViewport = () => {

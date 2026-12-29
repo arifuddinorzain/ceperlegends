@@ -37,7 +37,7 @@ import {
   resolveWinReward,
   TOURNAMENT_STAGES,
 } from '../data/tournament';
-import { ARENAS, getArena } from '../data/environments';
+import { ARENAS, getArena, pickRandomOnlineArenaId } from '../data/environments';
 import {
   CAP_SKINS,
   getCollectionSetSkins,
@@ -51,6 +51,7 @@ import {
   DAILY_REWARDS,
   getDailyRewardState,
 } from '../data/dailyReward';
+import { REDEEM_CODES, redeemPromoCode } from '../data/redeemCodes';
 import {
   generateFriendRoomCode,
   normalizeRoomCode,
@@ -2102,6 +2103,59 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
     // Pulling backwards along landscape +Y corresponds to moving left (-X) in physical portrait
     expect(mapClientDeltaToViewport(-20, 0, true)).toEqual({ dx: 0, dy: 20 });
     expect(mapClientPointToHost(100, 300, true, 390)).toEqual({ x: 300, y: 290 });
+  });
+
+  it('redeems each of the 3 promo codes once only and rejects reuse or invalid codes', () => {
+    expect(REDEEM_CODES).toEqual({
+      CEPERHEBAT26: 1000,
+      HANDAL26: 500,
+      CEPERSTB27: 1000,
+    });
+
+    const prog = {
+      coins: 120,
+      unlockedSkins: ['vintage_cola', 'classic_wave'],
+      selectedSkinId: 'vintage_cola',
+      wins: 0,
+      menimpangCount: 0,
+      bestScore: 0,
+      tournamentUnlockedStage: 1,
+      tournamentStars: {},
+      redeemedCodes: [] as string[],
+    };
+
+    const r1 = redeemPromoCode(prog, ' ceperhebat26 ');
+    expect(r1.status).toBe('success');
+    expect(r1.coinsEarned).toBe(1000);
+    expect(prog.coins).toBe(1120);
+
+    // Reusing the same code must fail without awarding more coins
+    const r1Again = redeemPromoCode(prog, 'CEPERHEBAT26');
+    expect(r1Again.status).toBe('already_used');
+    expect(prog.coins).toBe(1120);
+
+    const r2 = redeemPromoCode(prog, 'HANDAL26');
+    expect(r2.status).toBe('success');
+    expect(r2.coinsEarned).toBe(500);
+    expect(prog.coins).toBe(1620);
+
+    const r3 = redeemPromoCode(prog, 'CEPERSTB27');
+    expect(r3.status).toBe('success');
+    expect(r3.coinsEarned).toBe(1000);
+    expect(prog.coins).toBe(2620);
+
+    const rInvalid = redeemPromoCode(prog, 'KODSALAH');
+    expect(rInvalid.status).toBe('invalid');
+    expect(prog.coins).toBe(2620);
+  });
+
+  it('picks random online arenas across all ARENAS cleanly for synced multiplayer matches', () => {
+    const picked = new Set<string>();
+    for (let i = 0; i < ARENAS.length; i++) {
+      picked.add(pickRandomOnlineArenaId(() => i / ARENAS.length));
+    }
+    expect(picked.size).toBe(ARENAS.length);
+    expect(ARENAS.some((a) => a.id === pickRandomOnlineArenaId(() => 0.9999))).toBe(true);
   });
 });
 

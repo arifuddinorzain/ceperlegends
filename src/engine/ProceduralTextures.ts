@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ArenaId, CapSkinDefinition } from '../types/game';
+import { isMobileDevice } from '../utils/device';
 
 export interface CapTextureSet {
   map: THREE.CanvasTexture;
@@ -58,7 +59,9 @@ export function preloadOnlineGraffitiArtwork(): Promise<void> {
           const cCtx = canvas.getContext('2d');
           if (cCtx) {
             const rng = createSeededRng(hashString(skin.id) + 1337);
-            renderCapAlbedoToContext(cCtx, skin, canvas.width, rng, true);
+            const scale = canvas.width / 512;
+            cCtx.setTransform(scale, 0, 0, scale, 0, 0);
+            renderCapAlbedoToContext(cCtx, skin, 512, rng, true);
             set.map.needsUpdate = true;
           }
         });
@@ -220,14 +223,18 @@ export function getCapTextures(skin: CapSkinDefinition): CapTextureSet {
   const cached = capTextureCache.get(skin.id);
   if (cached) return cached;
 
+  const mobile = isMobileDevice();
+  const canvasSize = mobile ? 256 : 512;
+  const texScale = canvasSize / 512;
   const size = 512;
   const rng = createSeededRng(hashString(skin.id) + 1337);
 
   // 1. Albedo Canvas
   const albedoCanvas = document.createElement('canvas');
-  albedoCanvas.width = size;
-  albedoCanvas.height = size;
+  albedoCanvas.width = canvasSize;
+  albedoCanvas.height = canvasSize;
   const ctx = albedoCanvas.getContext('2d')!;
+  ctx.scale(texScale, texScale);
 
   const cx = size / 2;
   const cy = size / 2;
@@ -236,19 +243,22 @@ export function getCapTextures(skin: CapSkinDefinition): CapTextureSet {
 
   // 2. Roughness & Metalness & Bump maps
   const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = size;
-  roughCanvas.height = size;
+  roughCanvas.width = canvasSize;
+  roughCanvas.height = canvasSize;
   const rCtx = roughCanvas.getContext('2d')!;
+  rCtx.scale(texScale, texScale);
 
   const metalCanvas = document.createElement('canvas');
-  metalCanvas.width = size;
-  metalCanvas.height = size;
+  metalCanvas.width = canvasSize;
+  metalCanvas.height = canvasSize;
   const mCtx = metalCanvas.getContext('2d')!;
+  mCtx.scale(texScale, texScale);
 
   const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
+  bumpCanvas.width = canvasSize;
+  bumpCanvas.height = canvasSize;
   const bCtx = bumpCanvas.getContext('2d')!;
+  bCtx.scale(texScale, texScale);
 
   const baseRoughVal = Math.round(skin.roughness * 255);
   rCtx.fillStyle = `rgb(${baseRoughVal},${baseRoughVal},${baseRoughVal})`;
@@ -328,16 +338,16 @@ export function getCapTextures(skin: CapSkinDefinition): CapTextureSet {
 
   const map = new THREE.CanvasTexture(albedoCanvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = mobile ? 2 : 8;
 
   const roughnessMap = new THREE.CanvasTexture(roughCanvas);
-  roughnessMap.anisotropy = 4;
+  roughnessMap.anisotropy = mobile ? 1 : 4;
 
   const metalnessMap = new THREE.CanvasTexture(metalCanvas);
-  metalnessMap.anisotropy = 4;
+  metalnessMap.anisotropy = mobile ? 1 : 4;
 
   const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  bumpMap.anisotropy = 4;
+  bumpMap.anisotropy = mobile ? 1 : 4;
 
   const result = { map, roughnessMap, metalnessMap, bumpMap };
   capTextureCache.set(skin.id, result);
@@ -688,23 +698,29 @@ export function getGroundTextures(envId: ArenaId): GroundTextureSet {
   const cached = groundTextureCache.get(envId);
   if (cached) return cached;
 
+  const mobile = isMobileDevice();
+  const canvasSize = mobile ? 256 : 512;
+  const texScale = canvasSize / 512;
   const size = 512;
   const rng = createSeededRng(hashString(envId) + 9001);
 
   const albedo = document.createElement('canvas');
-  albedo.width = size;
-  albedo.height = size;
+  albedo.width = canvasSize;
+  albedo.height = canvasSize;
   const ctx = albedo.getContext('2d')!;
+  ctx.scale(texScale, texScale);
 
   const rough = document.createElement('canvas');
-  rough.width = size;
-  rough.height = size;
+  rough.width = canvasSize;
+  rough.height = canvasSize;
   const rCtx = rough.getContext('2d')!;
+  rCtx.scale(texScale, texScale);
 
   const bump = document.createElement('canvas');
-  bump.width = size;
-  bump.height = size;
+  bump.width = canvasSize;
+  bump.height = canvasSize;
   const bCtx = bump.getContext('2d')!;
+  bCtx.scale(texScale, texScale);
 
   if (envId === 'kampung') {
     ctx.fillStyle = '#bd9062';
@@ -894,7 +910,7 @@ export function getGroundTextures(envId: ArenaId): GroundTextureSet {
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.repeat.set(repeat, repeat);
-  map.anisotropy = 8;
+  map.anisotropy = mobile ? 2 : 8;
 
   const roughnessMap = new THREE.CanvasTexture(rough);
   roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;

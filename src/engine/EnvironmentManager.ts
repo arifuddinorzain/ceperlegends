@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ArenaDefinition } from '../types/game';
+import { ArenaDefinition, ArenaId } from '../types/game';
 import { getGroundTextures } from './ProceduralTextures';
 import { isMobileDevice } from '../utils/device';
 
@@ -11,7 +11,7 @@ export class EnvironmentManager {
   private dirLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private rimLight: THREE.PointLight;
-  private envRT: THREE.WebGLRenderTarget | null = null;
+  private envRtCache = new Map<ArenaId, THREE.WebGLRenderTarget>();
   private pmrem: THREE.PMREMGenerator;
   private fireflyMesh: THREE.InstancedMesh | null = null;
   private fireflyDummy = new THREE.Object3D();
@@ -37,9 +37,10 @@ export class EnvironmentManager {
     this.hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.8);
     this.scene.add(this.hemiLight);
 
+    const initialShadowSize = isMobileDevice() ? 512 : 2048;
     this.dirLight = new THREE.DirectionalLight(0xfff5e4, 2.9);
     this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.set(2048, 2048);
+    this.dirLight.shadow.mapSize.set(initialShadowSize, initialShadowSize);
     this.dirLight.shadow.camera.near = 1;
     this.dirLight.shadow.camera.far = 48;
     const d = 11;
@@ -73,7 +74,7 @@ export class EnvironmentManager {
     }
 
     const size = quality === 'high' ? (mobile ? 1024 : 2048) : mobile ? 512 : 1024;
-    const maxDpr = quality === 'high' ? (mobile ? 1.4 : 2) : mobile ? 1.15 : 1.5;
+    const maxDpr = quality === 'high' ? (mobile ? 1.25 : 2) : mobile ? 1 : 1.5;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type =
@@ -245,6 +246,12 @@ export class EnvironmentManager {
   }
 
   private updateEnvMap(arena: ArenaDefinition): void {
+    const cached = this.envRtCache.get(arena.id);
+    if (cached) {
+      this.scene.environment = cached.texture;
+      return;
+    }
+
     const texSize = isMobileDevice() || this.currentQuality === 'low' ? 64 : 128;
     const envScene = new THREE.Scene();
     const skyGeo = new THREE.SphereGeometry(20, 20, 14);
@@ -274,9 +281,9 @@ export class EnvironmentManager {
     );
     envScene.add(skyMesh);
 
-    if (this.envRT) this.envRT.dispose();
-    this.envRT = this.pmrem.fromScene(envScene, 0.03);
-    this.scene.environment = this.envRT.texture;
+    const nextRt = this.pmrem.fromScene(envScene, 0.03);
+    this.envRtCache.set(arena.id, nextRt);
+    this.scene.environment = nextRt.texture;
     skyGeo.dispose();
     skyTex.dispose();
   }
@@ -1191,10 +1198,10 @@ export class EnvironmentManager {
 
   public dispose(): void {
     this.clearGroup(this.envGroup);
-    if (this.envRT) {
-      this.envRT.dispose();
-      this.envRT = null;
+    for (const rt of this.envRtCache.values()) {
+      rt.dispose();
     }
+    this.envRtCache.clear();
     this.pmrem.dispose();
   }
 
