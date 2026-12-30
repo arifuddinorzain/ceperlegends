@@ -120,14 +120,12 @@ async function bootstrap(): Promise<void> {
   uiMgr = new UIManager(uiRoot, gameMgr, cameraCtrl, audio);
   if (!isMobile) {
     try {
-      const { captureArenaPosters, capturePlayModePosters, capturePracticePosters } =
+      const { capturePlayModePosters, capturePracticePosters } =
         await import('./engine/PlayModeSnapshot');
       const modePosters = capturePlayModePosters(renderer);
       uiMgr.setPlayModePosters(modePosters);
       const practicePosters = capturePracticePosters(renderer);
       uiMgr.setPracticePosters(practicePosters);
-      const arenaPosters = captureArenaPosters(renderer);
-      uiMgr.setArenaPosters(arenaPosters);
     } catch (err) {
       console.warn('Skipped 3D menu snapshots:', err);
     }

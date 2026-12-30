@@ -327,8 +327,8 @@ export class UIManager {
 
     for (const arena of ARENAS) {
       await waitWhileBusy();
-      this.renderArenaThumbnail(arena.id);
-      await waitIdleTurn();
+      await this.preloadImageAsset(this.renderArenaThumbnail(arena.id));
+      await waitIdleTurn(50);
     }
 
     for (const variant of ['biasa', 'jamban', 'dekat', 'jauh', 'menimbang'] as PracticeVariant[]) {
@@ -388,10 +388,9 @@ export class UIManager {
       new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
     for (const arena of ARENAS) {
-      this.renderArenaThumbnail(arena.id);
+      await this.preloadImageAsset(this.renderArenaThumbnail(arena.id));
       completed++;
       onProgress?.(completed, total);
-      await yieldFrame();
     }
 
     for (const variant of practiceIds) {
@@ -2463,152 +2462,7 @@ export class UIManager {
     const cached = this.arenaThumbCache.get(arenaId);
     if (cached) return cached;
 
-    const arena = getArena(arenaId);
-    const canvas = document.createElement('canvas');
-    canvas.width = 320;
-    canvas.height = 190;
-    const ctx = canvas.getContext('2d')!;
-    const w = canvas.width;
-    const h = canvas.height;
-    const horizonY = 74;
-
-    // 1. Sky gradient matching actual 3D arena sky
-    const sky = ctx.createLinearGradient(0, 0, 0, horizonY + 10);
-    sky.addColorStop(0, arena.skyTopColor);
-    sky.addColorStop(1, arena.skyBottomColor);
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, w, horizonY + 8);
-
-    // Warm sun glow
-    ctx.fillStyle = 'rgba(255, 250, 220, 0.72)';
-    ctx.beginPath();
-    ctx.arc(w * 0.78, 28, 15, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 2. Real procedural ground texture clipped below horizon with atmospheric fade
-    const groundTex = getGroundTextures(arenaId);
-    const groundImg = groundTex.map.image as HTMLCanvasElement;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, horizonY, w, h - horizonY);
-    ctx.clip();
-    const pat = ctx.createPattern(groundImg, 'repeat');
-    if (pat) {
-      ctx.save();
-      ctx.translate(w * 0.5, horizonY);
-      ctx.scale(0.32, 0.19);
-      ctx.fillStyle = pat;
-      ctx.fillRect(-w * 2, 0, w * 4, (h - horizonY) * 6);
-      ctx.restore();
-    }
-    const fogGrad = ctx.createLinearGradient(0, horizonY, 0, horizonY + 34);
-    fogGrad.addColorStop(0, arena.fogColor);
-    fogGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = fogGrad;
-    ctx.fillRect(0, horizonY, w, 34);
-    ctx.restore();
-
-    // 3. Signature props per arena matching EnvironmentManager
-    if (arenaId === 'kampung') {
-      // Wooden kampung fence along horizon
-      ctx.fillStyle = '#6b4423';
-      ctx.fillRect(14, horizonY - 14, w - 28, 4);
-      for (let x = 28; x <= w - 28; x += 52) {
-        ctx.fillRect(x - 4, horizonY - 26, 8, 28);
-      }
-    } else if (arenaId === 'sekolah') {
-      // Concrete curb + yellow school court stripe
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(20, horizonY + 2, w - 40, 8);
-      ctx.fillStyle = '#facc15';
-      ctx.fillRect(28, horizonY + 16, w - 56, 3);
-    } else if (arenaId === 'tanah_lapang') {
-      // Field boulders along outer rim
-      ctx.fillStyle = '#57534e';
-      for (const [bx, by, br] of [
-        [46, horizonY + 18, 12],
-        [272, horizonY + 22, 10],
-        [244, horizonY + 11, 7],
-      ]) {
-        ctx.beginPath();
-        ctx.ellipse(bx, by, br * 1.25, br * 0.72, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (arenaId === 'kelas') {
-      // Classroom dark-grey floor contrast with cream/sage wall & chalkboard
-      ctx.fillStyle = '#d6cdb8';
-      ctx.fillRect(0, 0, w, horizonY - 2);
-      ctx.fillStyle = '#356452';
-      ctx.fillRect(0, horizonY - 22, w, 24);
-      ctx.fillStyle = '#7a4923';
-      ctx.fillRect(68, 18, w - 136, 50);
-      ctx.fillStyle = '#183d2e';
-      ctx.fillRect(74, 23, w - 148, 39);
-      ctx.fillStyle = 'rgba(254, 249, 195, 0.65)';
-      ctx.fillRect(14, 20, 36, 42);
-      ctx.fillStyle = 'rgba(30, 35, 44, 0.85)';
-      ctx.fillRect(0, horizonY, w, h - horizonY);
-    } else {
-      // Simen canteen benches on left & right edges
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(16, horizonY + 26, 6, 18);
-      ctx.fillRect(w - 22, horizonY + 26, 6, 18);
-      ctx.fillStyle = '#92400e';
-      ctx.fillRect(6, horizonY + 16, 46, 12);
-      ctx.fillRect(w - 52, horizonY + 16, 46, 12);
-    }
-
-    // Grass tufts outside ring for outdoor arenas
-    if (arenaId !== 'simen' && arenaId !== 'kelas') {
-      ctx.fillStyle = arenaId === 'sekolah' ? '#65a30d' : arenaId === 'tanah_lapang' ? '#3f6212' : '#4d7c0f';
-      const tufts = [24, 52, 92, 228, 266, 294];
-      for (const tx of tufts) {
-        ctx.beginPath();
-        ctx.moveTo(tx, horizonY + 8);
-        ctx.lineTo(tx - 4, horizonY + 22);
-        ctx.lineTo(tx + 4, horizonY + 22);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
-
-    // 4. Perspective arena boundary circle + center dot
-    const ringColor =
-      arenaId === 'kampung'
-        ? '#fef3c7'
-        : arenaId === 'sekolah'
-          ? '#f8fafc'
-          : arenaId === 'tanah_lapang'
-            ? '#fde68a'
-            : '#f59e0b';
-    ctx.strokeStyle = ringColor;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.ellipse(w * 0.5, horizonY + 62, 108, 36, 0, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Mini colorful bottle caps inside the ring
-    const miniCaps: Array<[number, number, string]> = [
-      [w * 0.44, horizonY + 58, '#dc2626'],
-      [w * 0.57, horizonY + 54, '#2563eb'],
-      [w * 0.51, horizonY + 70, '#eab308'],
-    ];
-    for (const [cx, cy, col] of miniCaps) {
-      ctx.fillStyle = 'rgba(0,0,0,0.32)';
-      ctx.beginPath();
-      ctx.ellipse(cx + 2, cy + 4, 10, 5, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, 9.5, 4.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#fef3c7';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-    }
-
-    const url = canvas.toDataURL('image/webp', 0.88);
+    const url = `/assets/arenas/${arenaId}.webp`;
     this.arenaThumbCache.set(arenaId, url);
     return url;
   }
@@ -2653,7 +2507,7 @@ export class UIManager {
                   </div>
                 </div>
                 <div class="practice-poster-art">
-                  <img src="${this.renderArenaThumbnail(a.id)}" alt="${a.name}" />
+                  <img src="${this.renderArenaThumbnail(a.id)}" alt="${a.name}" loading="lazy" decoding="async" />
                 </div>
               </button>`;
     }).join('')}
