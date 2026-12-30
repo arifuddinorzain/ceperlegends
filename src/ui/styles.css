@@ -6103,6 +6103,36 @@ body.mobile-auto-landscape .boot-track {
   width: min(320px, 76%);
 }
 
+/* Mobile & Tablet: enlarge HUD controls & top bar in-place without changing positions */
+body.is-touch-hud .hud-turn-trad {
+  transform-origin: top left;
+  transform: scale(1.26);
+}
+
+body.is-touch-hud .hud-score-trad {
+  transform-origin: top center;
+  transform: scale(1.26);
+}
+
+body.is-touch-hud .hud-actions {
+  transform-origin: top right;
+  transform: scale(1.24);
+}
+
+body.is-touch-hud .hud-banner {
+  top: 86px;
+}
+
+body.is-touch-hud .ctrl-pad {
+  transform-origin: bottom left;
+  transform: scale(1.28);
+}
+
+body.is-touch-hud .aim-cancel-slot {
+  transform-origin: bottom right;
+  transform: scale(1.22);
+}
+
 /* =========================================================
    Redeem Code Wooden Board Modal
    ========================================================= */

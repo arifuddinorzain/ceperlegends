@@ -128,6 +128,9 @@ export function applyUiRootScale(
 ): number {
   const scale = computeUiScale(viewW, viewH);
   activeUiScale = scale;
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.toggle('is-touch-hud', isMobileDevice() || scale < 0.999);
+  }
   if (!uiRoot) return scale;
 
   if (scale < 0.999) {
