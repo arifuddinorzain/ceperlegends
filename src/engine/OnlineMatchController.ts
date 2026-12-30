@@ -148,7 +148,8 @@ export class OnlineMatchController {
   private refreshBcOnlineCount(): void {
     if (this.presenceWsReady) return;
     const now = Date.now();
-    const ttl = this.cloudClient?.isConnected() ? 22000 : 9000;
+    const hasCloud = Boolean(this.cloudClient?.isConnected() || this.ntfyClient?.isConnected());
+    const ttl = hasCloud ? 28000 : 9000;
     for (const [peerId, seenAt] of this.presencePeers) {
       if (now - seenAt > ttl) {
         this.presencePeers.delete(peerId);
@@ -158,18 +159,20 @@ export class OnlineMatchController {
   }
 
   private getNtfyTopic(
-    channel: 'q1v1' | 'inbox' | 'to_host' | 'to_guest',
+    channel: 'presence' | 'q1v1' | 'inbox' | 'to_host' | 'to_guest',
     idOrCode = ''
   ): string {
+    if (channel === 'presence') return `${NTFY_PREFIX}_presence`;
     if (channel === 'q1v1') return `${NTFY_PREFIX}_q1v1`;
     if (channel === 'inbox') return `${NTFY_PREFIX}_p_${idOrCode}`;
     return `${NTFY_PREFIX}_r_${idOrCode}_${channel === 'to_host' ? 'h' : 'g'}`;
   }
 
   private getMqttTopic(
-    channel: 'q1v1' | 'inbox' | 'to_host' | 'to_guest',
+    channel: 'presence' | 'q1v1' | 'inbox' | 'to_host' | 'to_guest',
     idOrCode = ''
   ): string {
+    if (channel === 'presence') return `${MQTT_PREFIX}/presence`;
     if (channel === 'q1v1') return `${MQTT_PREFIX}/q1v1`;
     if (channel === 'inbox') return `${MQTT_PREFIX}/p/${idOrCode}`;
     return `${MQTT_PREFIX}/r/${idOrCode}/${channel}`;
@@ -177,7 +180,7 @@ export class OnlineMatchController {
 
   private publishCloud(
     transport: 'mqtt' | 'ntfy',
-    channel: 'q1v1' | 'inbox' | 'to_host' | 'to_guest',
+    channel: 'presence' | 'q1v1' | 'inbox' | 'to_host' | 'to_guest',
     idOrCode: string,
     payloadObj: Record<string, unknown>
   ): void {
@@ -242,6 +245,10 @@ export class OnlineMatchController {
   }
 
   private handleNtfyMessage(topic: string, payload: string): void {
+    if (topic === this.getNtfyTopic('presence')) {
+      this.handleCloudPacket('ntfy', 'presence', null, payload);
+      return;
+    }
     if (topic === this.getNtfyTopic('q1v1')) {
       this.handleCloudPacket('ntfy', 'q1v1', null, payload);
       return;
@@ -306,7 +313,15 @@ export class OnlineMatchController {
       if (msg.t === 'bye') {
         this.presencePeers.delete(cid);
       } else {
+        const prevSeen = this.presencePeers.get(cid) ?? 0;
         this.presencePeers.set(cid, Date.now());
+        // Reply immediately with 'pong' so newly opened players see the exact tally right away
+        if (msg.t === 'hi' && Date.now() - prevSeen > 3000) {
+          this.publishCloud(transport, 'presence', '', {
+            cid: this.clientId,
+            t: 'pong',
+          });
+        }
       }
       this.refreshBcOnlineCount();
       return;
@@ -537,13 +552,29 @@ export class OnlineMatchController {
     }
   }
 
+  private startCloudPresence(): void {
+    void (async () => {
+      const mqtt = await this.ensureCloudClient();
+      const ntfy = this.ensureNtfyClient();
+      // Keep Port-443 presence listener active so MQTT & mobile-firewall users tally together
+      if (ntfy) {
+        const ok = await ntfy.subscribeTopics([this.getNtfyTopic('presence')]);
+        if (ok && !mqtt) {
+          this.publishCloud('ntfy', 'presence', '', { cid: this.clientId, t: 'hi' });
+        }
+      }
+    })();
+  }
+
   private startPresenceTracker(): void {
     if (this.presenceStarted || typeof window === 'undefined') return;
     this.presenceStarted = true;
     const bc = this.ensureBroadcastChannel();
     bc?.postMessage({ senderId: this.clientId, type: 'bc_presence_ping' });
+    let tick = 0;
     this.presencePingTimer = window.setInterval(() => {
       if (!this.presenceWsReady) {
+        tick++;
         this.ensureBroadcastChannel()?.postMessage({
           senderId: this.clientId,
           type: 'bc_presence_ping',
@@ -553,13 +584,31 @@ export class OnlineMatchController {
             `${MQTT_PREFIX}/presence`,
             JSON.stringify({ cid: this.clientId, t: 'hi' })
           );
+        } else if (this.ntfyClient?.isConnected() && tick % 2 === 0) {
+          // Port-443 heartbeat every ~14s when :8884 MQTT is blocked
+          this.publishCloud('ntfy', 'presence', '', { cid: this.clientId, t: 'hi' });
         }
         this.refreshBcOnlineCount();
       }
-    }, 8000);
+    }, 7000);
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (!this.presenceWsReady && document.visibilityState === 'visible') {
+          if (this.cloudClient?.isConnected()) {
+            this.cloudClient.publish(
+              `${MQTT_PREFIX}/presence`,
+              JSON.stringify({ cid: this.clientId, t: 'hi' })
+            );
+          } else if (this.ntfyClient?.isConnected()) {
+            this.publishCloud('ntfy', 'presence', '', { cid: this.clientId, t: 'hi' });
+          }
+        }
+      });
+    }
 
     if (this.localRelayAvailable === false) {
-      void this.ensureCloudClient();
+      this.startCloudPresence();
       return;
     }
 
@@ -591,7 +640,7 @@ export class OnlineMatchController {
           if (!everConnected) {
             // Hosted statically (e.g. Vercel / preview) -> switch permanently to Cloud WSS relay
             this.localRelayAvailable = false;
-            void this.ensureCloudClient();
+            this.startCloudPresence();
             this.refreshBcOnlineCount();
             return;
           }
@@ -604,7 +653,7 @@ export class OnlineMatchController {
       } catch {
         this.presenceWsReady = false;
         this.localRelayAvailable = false;
-        void this.ensureCloudClient();
+        this.startCloudPresence();
       }
     };
     connectPresence();
@@ -1295,6 +1344,11 @@ export class OnlineMatchController {
         JSON.stringify({ cid: this.clientId, t: 'bye' })
       );
       this.cloudClient.dispose();
+    } else if (this.ntfyClient?.isConnected() && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      navigator.sendBeacon(
+        `https://ntfy.sh/${this.getNtfyTopic('presence')}`,
+        JSON.stringify({ cid: this.clientId, t: 'bye' })
+      );
     }
     this.ntfyClient?.dispose();
     window.clearTimeout(this.presenceReconnectTimer);

@@ -130,17 +130,37 @@ export class UIManager {
   }
 
   private registerWebsiteVisit(): void {
-    const STORAGE_KEY = 'ceper_site_visits_v1';
+    const STORAGE_KEY = 'ceper_global_visits_cache_v1';
     try {
-      const prev = Number(window.localStorage?.getItem(STORAGE_KEY) ?? '0');
-      const next = (Number.isFinite(prev) && prev >= 0 ? Math.floor(prev) : 0) + 1;
-      this.siteVisitCount = next;
-      window.localStorage?.setItem(STORAGE_KEY, String(next));
+      const cached = Number(window.localStorage?.getItem(STORAGE_KEY) ?? '0');
+      this.siteVisitCount =
+        Number.isFinite(cached) && cached > 0 ? Math.floor(cached) : 1;
     } catch {
       this.siteVisitCount = 1;
     }
 
-    if (typeof fetch === 'function') {
+    if (typeof fetch !== 'function' || typeof window === 'undefined') return;
+
+    const host = window.location.hostname;
+    const isLocalHost =
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '[::1]' ||
+      host.endsWith('.local') ||
+      /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
+
+    const applyGlobalCount = (rawCount: number) => {
+      if (!Number.isFinite(rawCount) || rawCount <= 0) return;
+      this.siteVisitCount = Math.floor(rawCount);
+      try {
+        window.localStorage?.setItem(STORAGE_KEY, String(this.siteVisitCount));
+      } catch {
+        // Ignore storage restrictions
+      }
+      this.updateSiteVisitCountUI();
+    };
+
+    if (isLocalHost) {
       void fetch('/__ceper_visit', { method: 'POST' })
         .then((res) =>
           res.ok && res.headers.get('content-type')?.includes('application/json')
@@ -148,20 +168,27 @@ export class UIManager {
             : null
         )
         .then((data: { count?: number } | null) => {
-          if (data && typeof data.count === 'number' && Number.isFinite(data.count) && data.count > 0) {
-            this.siteVisitCount = Math.floor(data.count);
-            try {
-              window.localStorage?.setItem(STORAGE_KEY, String(this.siteVisitCount));
-            } catch {
-              // Ignore storage restrictions
-            }
-            this.updateSiteVisitCountUI();
+          if (data && typeof data.count === 'number') {
+            applyGlobalCount(data.count);
           }
         })
         .catch(() => {
-          // Keep localStorage visit count when running without Vite middleware
+          // Keep cached count offline
         });
+      return;
     }
+
+    // Shared global atomic visit counter across all visitors (Vercel / static hosting)
+    void fetch('https://abacus.jasoncameron.dev/hit/ceperlegends-my/players')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { value?: number } | null) => {
+        if (data && typeof data.value === 'number') {
+          applyGlobalCount(data.value);
+        }
+      })
+      .catch(() => {
+        // Keep last known cached global count if offline
+      });
   }
 
   private updateSiteVisitCountUI(): void {

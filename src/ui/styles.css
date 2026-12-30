@@ -5999,26 +5999,26 @@ body,
   position: fixed;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 3px;
+  transform: translate(50%, -50%);
   animation: stickerPopIn 0.28s cubic-bezier(0.2, 1.35, 0.35, 1) forwards;
   transition: opacity 0.24s ease, transform 0.24s ease;
 }
 
-.online-sticker-bubble.is-self {
-  right: 70px;
-  top: 50%;
-  transform: translateY(-50%);
+.online-sticker-bubble.is-opp {
+  right: 25%;
+  top: 24%;
 }
 
-.online-sticker-bubble.is-opp {
-  right: max(18px, env(safe-area-inset-right));
-  top: 76px;
+.online-sticker-bubble.is-self {
+  right: 25%;
+  top: 34%;
 }
 
 .online-sticker-bubble.is-fading {
   opacity: 0;
-  transform: translateY(-10px) scale(0.92);
+  transform: translate(50%, calc(-50% - 10px)) scale(0.92);
 }
 
 .sticker-bubble-face {
@@ -6034,14 +6034,14 @@ body,
 }
 
 .sticker-bubble-emoji {
-  font-size: 2.5rem;
+  font-size: 2.85rem;
   line-height: 1;
   filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.78));
 }
 
 .sticker-bubble-text {
   font-family: 'Cinzel Decorative', Georgia, serif;
-  font-size: 1.15rem;
+  font-size: 1.22rem;
   font-weight: 900;
   letter-spacing: 0.05em;
   -webkit-text-stroke: 3.5px #1c0d04;
@@ -6068,26 +6068,11 @@ body,
 @keyframes stickerPopIn {
   0% {
     opacity: 0;
-    transform: scale(0.55) translateY(8px);
+    transform: translate(50%, calc(-50% + 8px)) scale(0.55);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-}
-
-.online-sticker-bubble.is-self {
-  animation-name: stickerPopInSelf;
-}
-
-@keyframes stickerPopInSelf {
-  0% {
-    opacity: 0;
-    transform: translateY(-50%) scale(0.55);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(-50%) scale(1);
+    transform: translate(50%, -50%) scale(1);
   }
 }
 
