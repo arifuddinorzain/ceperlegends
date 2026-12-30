@@ -63,6 +63,9 @@ export class MqttWsClient {
   private packetIdSeq = 1;
   private rxBuffer: Uint8Array<ArrayBuffer> = new Uint8Array(0);
   private keepAliveTimer = 0;
+  private reconnectTimer = 0;
+  private pingWatchdogTimer = 0;
+  private visibilityCleanup: (() => void) | null = null;
   private subscriptions = new Set<string>();
   private messageHandlers = new Set<MqttMessageHandler>();
   private statusHandlers = new Set<(connected: boolean) => void>();
@@ -70,12 +73,51 @@ export class MqttWsClient {
   constructor(
     clientId: string,
     brokers: string[] = [
-      'wss://broker.emqx.io:8084/mqtt',
+      // Single deterministic global broker avoids split-brain across rooms/matchmaking
       'wss://broker.hivemq.com:8884/mqtt',
     ]
   ) {
     this.clientId = clientId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 23) || 'ceper_client';
     this.brokers = brokers;
+
+    if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+      const onResume = () => {
+        if (this.disposed || this.subscriptions.size === 0) return;
+        if (document.visibilityState === 'visible') {
+          this.verifyOrReconnect();
+        }
+      };
+      document.addEventListener('visibilitychange', onResume);
+      window.addEventListener('online', onResume);
+      this.visibilityCleanup = () => {
+        document.removeEventListener('visibilitychange', onResume);
+        window.removeEventListener('online', onResume);
+      };
+    }
+  }
+
+  public verifyOrReconnect(): void {
+    if (this.disposed) return;
+    if (!this.isConnected()) {
+      void this.connect();
+      return;
+    }
+    // Probe half-open mobile sockets left stale after backgrounding (e.g. WhatsApp switch)
+    window.clearTimeout(this.pingWatchdogTimer);
+    try {
+      this.ws?.send(new Uint8Array([0xc0, 0x00])); // PINGREQ
+      this.pingWatchdogTimer = window.setTimeout(() => {
+        this.pingWatchdogTimer = 0;
+        if (!this.disposed) {
+          this.closeWsOnly();
+          this.emitStatus(false);
+          void this.connect();
+        }
+      }, 1800);
+    } catch {
+      this.closeWsOnly();
+      void this.connect();
+    }
   }
 
   public isConnected(): boolean {
@@ -131,7 +173,7 @@ export class MqttWsClient {
       const timeoutId = window.setTimeout(() => {
         this.closeWsOnly();
         finish(false);
-      }, 3200);
+      }, 5000);
 
       let ws: WebSocket;
       try {
@@ -185,6 +227,7 @@ export class MqttWsClient {
       });
 
       ws.addEventListener('error', () => {
+        if (this.ws !== ws) return;
         if (!settled) {
           this.closeWsOnly();
           finish(false);
@@ -192,12 +235,25 @@ export class MqttWsClient {
       });
 
       ws.addEventListener('close', () => {
+        if (this.ws !== ws) return;
         const wasConnected = this.connected;
         this.connected = false;
+        this.ws = null;
         window.clearInterval(this.keepAliveTimer);
+        window.clearTimeout(this.pingWatchdogTimer);
         this.keepAliveTimer = 0;
+        this.pingWatchdogTimer = 0;
         if (wasConnected) this.emitStatus(false);
-        if (!settled) finish(false);
+        if (!settled) {
+          finish(false);
+        } else if (wasConnected && !this.disposed && this.subscriptions.size > 0) {
+          window.clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = window.setTimeout(() => {
+            if (!this.disposed && this.subscriptions.size > 0 && !this.isConnected()) {
+              void this.connect();
+            }
+          }, 900);
+        }
       });
     });
   }
@@ -233,6 +289,12 @@ export class MqttWsClient {
       const flags = this.rxBuffer[0] & 0x0f;
       const body = this.rxBuffer.subarray(idx, totalLen);
       this.rxBuffer = this.rxBuffer.subarray(totalLen);
+
+      if (this.pingWatchdogTimer) {
+        // Any inbound control or data packet confirms socket liveness
+        window.clearTimeout(this.pingWatchdogTimer);
+        this.pingWatchdogTimer = 0;
+      }
 
       if (pktType === 2 && body.length >= 2) {
         // CONNACK
@@ -328,24 +390,31 @@ export class MqttWsClient {
 
   private closeWsOnly(): void {
     window.clearInterval(this.keepAliveTimer);
+    window.clearTimeout(this.reconnectTimer);
+    window.clearTimeout(this.pingWatchdogTimer);
     this.keepAliveTimer = 0;
+    this.reconnectTimer = 0;
+    this.pingWatchdogTimer = 0;
     this.connected = false;
     this.rxBuffer = new Uint8Array(0);
     if (this.ws) {
+      const old = this.ws;
+      this.ws = null;
       try {
-        if (this.ws.readyState === WebSocket.OPEN) {
-          this.ws.send(new Uint8Array([0xe0, 0x00])); // DISCONNECT
+        if (old.readyState === WebSocket.OPEN) {
+          old.send(new Uint8Array([0xe0, 0x00])); // DISCONNECT
         }
-        this.ws.close();
+        old.close();
       } catch {
         // Ignore close errors
       }
-      this.ws = null;
     }
   }
 
   public dispose(): void {
     this.disposed = true;
+    this.visibilityCleanup?.();
+    this.visibilityCleanup = null;
     this.closeWsOnly();
     this.subscriptions.clear();
   }

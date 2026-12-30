@@ -5,9 +5,11 @@ import {
   OnlineSubMode,
 } from '../types/game';
 import { MqttWsClient } from './MqttWsClient';
+import { NtfyRelayClient } from './NtfyRelayClient';
 
 const BC_CHANNEL_NAME = 'ceper_online_relay_v1';
 const MQTT_PREFIX = 'ceperlegends/v1';
+const NTFY_PREFIX = 'ceperlegends_v1';
 
 function isLocalDevHost(): boolean {
   if (typeof window === 'undefined') return false;
@@ -84,11 +86,14 @@ export class OnlineMatchController {
   private presenceListeners = new Set<(count: number) => void>();
   private bc: BroadcastChannel | null = null;
   private cloudClient: MqttWsClient | null = null;
+  private ntfyClient: NtfyRelayClient | null = null;
   private cloudRoomCode: string | null = null;
   private cloudRoomRole: 'host' | 'guest' | null = null;
+  private cloudRoomTransport: 'mqtt' | 'ntfy' | null = null;
   private cloudSeekTimer = 0;
   private cloudJoinRetryTimer = 0;
   private cloudJoinTimeout = 0;
+  private ntfyBackupTimer = 0;
   private cloudJoinPending: {
     code: string;
     playerName: string;
@@ -152,6 +157,52 @@ export class OnlineMatchController {
     this.setOnlineUserCount(1 + this.presencePeers.size);
   }
 
+  private getNtfyTopic(
+    channel: 'q1v1' | 'inbox' | 'to_host' | 'to_guest',
+    idOrCode = ''
+  ): string {
+    if (channel === 'q1v1') return `${NTFY_PREFIX}_q1v1`;
+    if (channel === 'inbox') return `${NTFY_PREFIX}_p_${idOrCode}`;
+    return `${NTFY_PREFIX}_r_${idOrCode}_${channel === 'to_host' ? 'h' : 'g'}`;
+  }
+
+  private getMqttTopic(
+    channel: 'q1v1' | 'inbox' | 'to_host' | 'to_guest',
+    idOrCode = ''
+  ): string {
+    if (channel === 'q1v1') return `${MQTT_PREFIX}/q1v1`;
+    if (channel === 'inbox') return `${MQTT_PREFIX}/p/${idOrCode}`;
+    return `${MQTT_PREFIX}/r/${idOrCode}/${channel}`;
+  }
+
+  private publishCloud(
+    transport: 'mqtt' | 'ntfy',
+    channel: 'q1v1' | 'inbox' | 'to_host' | 'to_guest',
+    idOrCode: string,
+    payloadObj: Record<string, unknown>
+  ): void {
+    const raw = JSON.stringify(payloadObj);
+    if (transport === 'mqtt') {
+      this.cloudClient?.publish(this.getMqttTopic(channel, idOrCode), raw);
+    } else {
+      void this.ensureNtfyClient()?.publish(this.getNtfyTopic(channel, idOrCode), raw);
+    }
+  }
+
+  private ensureNtfyClient(): NtfyRelayClient | null {
+    if (typeof window === 'undefined' || typeof WebSocket === 'undefined') return null;
+    if (!this.ntfyClient) {
+      this.ntfyClient = new NtfyRelayClient();
+      this.ntfyClient.onMessage((topic, payload) => this.handleNtfyMessage(topic, payload));
+    }
+    return this.ntfyClient;
+  }
+
+  public warmupCloud(): void {
+    if (this.localRelayAvailable === true) return;
+    void this.ensureCloudClient();
+  }
+
   private async ensureCloudClient(): Promise<MqttWsClient | null> {
     if (typeof window === 'undefined' || typeof WebSocket === 'undefined') return null;
     if (!this.cloudClient) {
@@ -160,6 +211,7 @@ export class OnlineMatchController {
       this.cloudClient.onStatus((ok) => {
         if (ok) {
           this.cloudClient?.subscribe(`${MQTT_PREFIX}/presence`);
+          this.cloudClient?.subscribe(this.getMqttTopic('inbox', this.clientId));
           this.cloudClient?.publish(
             `${MQTT_PREFIX}/presence`,
             JSON.stringify({ cid: this.clientId, t: 'hi' })
@@ -170,17 +222,77 @@ export class OnlineMatchController {
     const ok = await this.cloudClient.connect();
     if (ok) {
       this.cloudClient.subscribe(`${MQTT_PREFIX}/presence`);
+      this.cloudClient.subscribe(this.getMqttTopic('inbox', this.clientId));
     }
     return ok ? this.cloudClient : null;
   }
 
   private clearCloudRoomSubscriptions(code: string | null): void {
-    if (!code || !this.cloudClient) return;
-    this.cloudClient.unsubscribe(`${MQTT_PREFIX}/r/${code}/to_host`);
-    this.cloudClient.unsubscribe(`${MQTT_PREFIX}/r/${code}/to_guest`);
+    if (!code) return;
+    if (this.cloudClient) {
+      this.cloudClient.unsubscribe(`${MQTT_PREFIX}/r/${code}/to_host`);
+      this.cloudClient.unsubscribe(`${MQTT_PREFIX}/r/${code}/to_guest`);
+    }
+    if (this.ntfyClient) {
+      this.ntfyClient.unsubscribeTopics([
+        this.getNtfyTopic('to_host', code),
+        this.getNtfyTopic('to_guest', code),
+      ]);
+    }
+  }
+
+  private handleNtfyMessage(topic: string, payload: string): void {
+    if (topic === this.getNtfyTopic('q1v1')) {
+      this.handleCloudPacket('ntfy', 'q1v1', null, payload);
+      return;
+    }
+    if (topic === this.getNtfyTopic('inbox', this.clientId)) {
+      this.handleCloudPacket('ntfy', 'inbox', null, payload);
+      return;
+    }
+    const rPrefix = `${NTFY_PREFIX}_r_`;
+    if (topic.startsWith(rPrefix)) {
+      const rest = topic.slice(rPrefix.length);
+      if (rest.endsWith('_h')) {
+        this.handleCloudPacket('ntfy', 'to_host', rest.slice(0, -2), payload);
+      } else if (rest.endsWith('_g')) {
+        this.handleCloudPacket('ntfy', 'to_guest', rest.slice(0, -2), payload);
+      }
+    }
   }
 
   private handleCloudMessage(topic: string, payload: string): void {
+    if (topic === `${MQTT_PREFIX}/presence`) {
+      this.handleCloudPacket('mqtt', 'presence', null, payload);
+      return;
+    }
+    if (topic === `${MQTT_PREFIX}/q1v1`) {
+      this.handleCloudPacket('mqtt', 'q1v1', null, payload);
+      return;
+    }
+    if (topic === `${MQTT_PREFIX}/p/${this.clientId}`) {
+      this.handleCloudPacket('mqtt', 'inbox', null, payload);
+      return;
+    }
+    const roomPrefix = `${MQTT_PREFIX}/r/`;
+    if (topic.startsWith(roomPrefix)) {
+      const rest = topic.slice(roomPrefix.length);
+      const slash = rest.indexOf('/');
+      if (slash <= 0) return;
+      const code = rest.slice(0, slash);
+      const lane = rest.slice(slash + 1);
+      if (lane === 'to_host' || lane === 'to_guest') {
+        this.handleCloudPacket('mqtt', lane, code, payload);
+      }
+    }
+  }
+
+  private handleCloudPacket(
+    transport: 'mqtt' | 'ntfy',
+    channel: 'presence' | 'q1v1' | 'inbox' | 'to_host' | 'to_guest',
+    roomCode: string | null,
+    payload: string
+  ): void {
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(payload) as Record<string, unknown>;
@@ -188,7 +300,7 @@ export class OnlineMatchController {
       return;
     }
 
-    if (topic === `${MQTT_PREFIX}/presence`) {
+    if (channel === 'presence') {
       const cid = String(msg.cid ?? '');
       if (!cid || cid === this.clientId) return;
       if (msg.t === 'bye') {
@@ -200,37 +312,41 @@ export class OnlineMatchController {
       return;
     }
 
-    if (topic === `${MQTT_PREFIX}/q1v1` || topic === `${MQTT_PREFIX}/p/${this.clientId}`) {
-      const kind = String(msg.kind ?? '');
+    const kind = String(msg.kind ?? '');
+
+    if (channel === 'q1v1' || channel === 'inbox') {
       if (kind === '_q_seek' && this.queued1v1Info) {
         const otherId = String(msg.senderId ?? '');
         if (!otherId || otherId === this.clientId) return;
 
         if (this.clientId < otherId) {
-          // Deterministic Host: lower clientId creates room and invites peer
+          // Deterministic Host: lower clientId creates room and invites peer on the same transport
           const info = this.queued1v1Info;
           this.queued1v1Info = null;
           window.clearTimeout(this.quickFallbackTimer);
           window.clearInterval(this.cloudSeekTimer);
           this.cloudSeekTimer = 0;
           this.cloudClient?.unsubscribe(`${MQTT_PREFIX}/q1v1`);
+          this.ntfyClient?.unsubscribeTopics([this.getNtfyTopic('q1v1')]);
 
           const code = generateFriendRoomCode();
           this.roomCode = code;
           this.cloudRoomCode = code;
           this.cloudRoomRole = 'host';
-          this.cloudClient?.subscribe(`${MQTT_PREFIX}/r/${code}/to_host`);
-          this.cloudClient?.publish(
-            `${MQTT_PREFIX}/p/${otherId}`,
-            JSON.stringify({
-              kind: '_1v1_offer',
-              roomCode: code,
-              targetId: otherId,
-              hostName: info.playerName,
-              hostSkinId: info.skinId,
-              arenaId: info.arenaId,
-            })
-          );
+          this.cloudRoomTransport = transport;
+          if (transport === 'mqtt') {
+            this.cloudClient?.subscribe(this.getMqttTopic('to_host', code));
+          } else {
+            void this.ensureNtfyClient()?.subscribeTopics([this.getNtfyTopic('to_host', code)]);
+          }
+          this.publishCloud(transport, 'inbox', otherId, {
+            kind: '_1v1_offer',
+            roomCode: code,
+            targetId: otherId,
+            hostName: info.playerName,
+            hostSkinId: info.skinId,
+            arenaId: info.arenaId,
+          });
 
           const session: OnlineMatchSession = {
             subMode: 'quick_1v1',
@@ -248,16 +364,13 @@ export class OnlineMatchController {
           info.callbacks.onMatched(session);
         } else {
           // Peer is deterministic Host: send our seek directly to peer inbox so pairing is instant
-          this.cloudClient?.publish(
-            `${MQTT_PREFIX}/p/${otherId}`,
-            JSON.stringify({
-              kind: '_q_seek',
-              senderId: this.clientId,
-              playerName: this.queued1v1Info.playerName,
-              skinId: this.queued1v1Info.skinId,
-              arenaId: this.queued1v1Info.arenaId,
-            })
-          );
+          this.publishCloud(transport, 'inbox', otherId, {
+            kind: '_q_seek',
+            senderId: this.clientId,
+            playerName: this.queued1v1Info.playerName,
+            skinId: this.queued1v1Info.skinId,
+            arenaId: this.queued1v1Info.arenaId,
+          });
         }
         return;
       }
@@ -269,12 +382,18 @@ export class OnlineMatchController {
         window.clearInterval(this.cloudSeekTimer);
         this.cloudSeekTimer = 0;
         this.cloudClient?.unsubscribe(`${MQTT_PREFIX}/q1v1`);
+        this.ntfyClient?.unsubscribeTopics([this.getNtfyTopic('q1v1')]);
 
         const code = String(msg.roomCode ?? '');
         this.roomCode = code;
         this.cloudRoomCode = code;
         this.cloudRoomRole = 'guest';
-        this.cloudClient?.subscribe(`${MQTT_PREFIX}/r/${code}/to_guest`);
+        this.cloudRoomTransport = transport;
+        if (transport === 'mqtt') {
+          this.cloudClient?.subscribe(this.getMqttTopic('to_guest', code));
+        } else {
+          void this.ensureNtfyClient()?.subscribeTopics([this.getNtfyTopic('to_guest', code)]);
+        }
 
         const session: OnlineMatchSession = {
           subMode: 'quick_1v1',
@@ -292,125 +411,128 @@ export class OnlineMatchController {
         info.callbacks.onMatched(session);
         return;
       }
+      return;
     }
 
     // Room-scoped host/guest control & relay packets
-    const kind = String(msg.kind ?? '');
-    const roomPrefix = `${MQTT_PREFIX}/r/`;
-    if (topic.startsWith(roomPrefix)) {
-      const rest = topic.slice(roomPrefix.length);
-      const slash = rest.indexOf('/');
-      if (slash <= 0) return;
-      const code = rest.slice(0, slash);
-      const lane = rest.slice(slash + 1);
+    if (!roomCode) return;
 
-      if (lane === 'to_host') {
-        if (kind === '_join_req') {
-          const senderId = String(msg.senderId ?? '');
-          if (!senderId || senderId === this.clientId) return;
-          if (this.hostedRoomInfo && this.hostedRoomInfo.code === code) {
-            const info = this.hostedRoomInfo;
-            this.hostedRoomInfo = null;
-            this.roomCode = code;
-            this.cloudRoomCode = code;
-            this.cloudRoomRole = 'host';
-            this.cloudClient?.publish(
-              `${MQTT_PREFIX}/r/${code}/to_guest`,
-              JSON.stringify({
-                kind: '_join_ack',
-                targetId: senderId,
-                roomCode: code,
-                hostName: info.playerName,
-                hostSkinId: info.skinId,
-                arenaId: info.arenaId,
-              })
-            );
-            const session: OnlineMatchSession = {
-              subMode: 'vs_friends',
-              isLiveRemote: true,
-              role: 'host',
-              roomCode: code,
-              playerName: info.playerName,
-              playerSkinId: info.skinId,
-              opponentName: String(msg.playerName ?? 'Kawan'),
-              opponentSkinId: String(msg.skinId ?? 'classic_wave'),
-              arenaId: info.arenaId,
-              rounds: 3,
-            };
-            this.activeSession = session;
-            info.callbacks.onMatched(session);
-          } else if (this.cloudRoomCode === code && this.cloudRoomRole === 'host') {
-            this.cloudClient?.publish(
-              `${MQTT_PREFIX}/r/${code}/to_guest`,
-              JSON.stringify({
-                kind: '_join_err',
-                targetId: senderId,
-                message: `Bilik "${code}" sudah penuh (2/2 pemain).`,
-              })
-            );
+    if (channel === 'to_host') {
+      if (kind === '_join_req') {
+        const senderId = String(msg.senderId ?? '');
+        if (!senderId || senderId === this.clientId) return;
+        if (this.hostedRoomInfo && this.hostedRoomInfo.code === roomCode) {
+          const info = this.hostedRoomInfo;
+          this.hostedRoomInfo = null;
+          this.roomCode = roomCode;
+          this.cloudRoomCode = roomCode;
+          this.cloudRoomRole = 'host';
+          this.cloudRoomTransport = transport;
+          // Drop unused secondary host listener once room transport is locked in
+          if (transport === 'mqtt') {
+            this.ntfyClient?.unsubscribeTopics([this.getNtfyTopic('to_host', roomCode)]);
+          } else {
+            this.cloudClient?.unsubscribe(this.getMqttTopic('to_host', roomCode));
           }
-          return;
-        }
-        if (
-          kind === '_pkt' &&
-          this.cloudRoomCode === code &&
-          this.cloudRoomRole === 'host' &&
-          msg.senderId !== this.clientId &&
-          msg.pkt
-        ) {
-          this.packetListener?.(msg.pkt as OnlineGamePacket);
-        }
-        return;
-      }
-
-      if (lane === 'to_guest') {
-        if (kind === '_join_ack' && this.cloudJoinPending?.code === code && msg.targetId === this.clientId) {
-          const pending = this.cloudJoinPending;
-          this.cloudJoinPending = null;
-          window.clearInterval(this.cloudJoinRetryTimer);
-          this.cloudJoinRetryTimer = 0;
-          window.clearTimeout(this.cloudJoinTimeout);
-          window.clearTimeout(this.bcJoinTimeout);
-
-          this.roomCode = code;
-          this.cloudRoomCode = code;
-          this.cloudRoomRole = 'guest';
+          this.publishCloud(transport, 'to_guest', roomCode, {
+            kind: '_join_ack',
+            targetId: senderId,
+            roomCode,
+            hostName: info.playerName,
+            hostSkinId: info.skinId,
+            arenaId: info.arenaId,
+          });
           const session: OnlineMatchSession = {
             subMode: 'vs_friends',
             isLiveRemote: true,
-            role: 'guest',
-            roomCode: code,
-            playerName: pending.playerName,
-            playerSkinId: pending.skinId,
-            opponentName: String(msg.hostName ?? 'Kawan'),
-            opponentSkinId: String(msg.hostSkinId ?? 'vintage_cola'),
-            arenaId: (msg.arenaId as ArenaId) ?? pending.fallbackArenaId,
+            role: 'host',
+            roomCode,
+            playerName: info.playerName,
+            playerSkinId: info.skinId,
+            opponentName: String(msg.playerName ?? 'Kawan'),
+            opponentSkinId: String(msg.skinId ?? 'classic_wave'),
+            arenaId: info.arenaId,
             rounds: 3,
           };
           this.activeSession = session;
-          pending.callbacks.onMatched(session);
-          return;
+          info.callbacks.onMatched(session);
+        } else if (this.cloudRoomCode === roomCode && this.cloudRoomRole === 'host') {
+          this.publishCloud(transport, 'to_guest', roomCode, {
+            kind: '_join_err',
+            targetId: senderId,
+            message: `Bilik "${roomCode}" sudah penuh (2/2 pemain).`,
+          });
         }
-        if (kind === '_join_err' && this.cloudJoinPending?.code === code && msg.targetId === this.clientId) {
-          const pending = this.cloudJoinPending;
-          this.cloudJoinPending = null;
-          window.clearInterval(this.cloudJoinRetryTimer);
-          this.cloudJoinRetryTimer = 0;
-          window.clearTimeout(this.cloudJoinTimeout);
-          window.clearTimeout(this.bcJoinTimeout);
-          this.clearCloudRoomSubscriptions(code);
-          pending.callbacks.onError?.(String(msg.message ?? 'Gagal menyertai bilik.'));
-          return;
+        return;
+      }
+      if (
+        kind === '_pkt' &&
+        this.cloudRoomCode === roomCode &&
+        this.cloudRoomRole === 'host' &&
+        msg.senderId !== this.clientId &&
+        msg.pkt
+      ) {
+        this.packetListener?.(msg.pkt as OnlineGamePacket);
+      }
+      return;
+    }
+
+    if (channel === 'to_guest') {
+      if (kind === '_join_ack' && this.cloudJoinPending?.code === roomCode && msg.targetId === this.clientId) {
+        const pending = this.cloudJoinPending;
+        this.cloudJoinPending = null;
+        window.clearInterval(this.cloudJoinRetryTimer);
+        window.clearTimeout(this.cloudJoinTimeout);
+        window.clearTimeout(this.ntfyBackupTimer);
+        window.clearTimeout(this.bcJoinTimeout);
+        this.cloudJoinRetryTimer = 0;
+
+        this.roomCode = roomCode;
+        this.cloudRoomCode = roomCode;
+        this.cloudRoomRole = 'guest';
+        this.cloudRoomTransport = transport;
+        if (transport === 'mqtt') {
+          this.ntfyClient?.unsubscribeTopics([this.getNtfyTopic('to_guest', roomCode)]);
+        } else {
+          this.cloudClient?.unsubscribe(this.getMqttTopic('to_guest', roomCode));
         }
-        if (
-          kind === '_pkt' &&
-          this.cloudRoomCode === code &&
-          this.cloudRoomRole === 'guest' &&
-          msg.senderId !== this.clientId &&
-          msg.pkt
-        ) {
-          this.packetListener?.(msg.pkt as OnlineGamePacket);
-        }
+
+        const session: OnlineMatchSession = {
+          subMode: 'vs_friends',
+          isLiveRemote: true,
+          role: 'guest',
+          roomCode,
+          playerName: pending.playerName,
+          playerSkinId: pending.skinId,
+          opponentName: String(msg.hostName ?? 'Kawan'),
+          opponentSkinId: String(msg.hostSkinId ?? 'vintage_cola'),
+          arenaId: (msg.arenaId as ArenaId) ?? pending.fallbackArenaId,
+          rounds: 3,
+        };
+        this.activeSession = session;
+        pending.callbacks.onMatched(session);
+        return;
+      }
+      if (kind === '_join_err' && this.cloudJoinPending?.code === roomCode && msg.targetId === this.clientId) {
+        const pending = this.cloudJoinPending;
+        this.cloudJoinPending = null;
+        window.clearInterval(this.cloudJoinRetryTimer);
+        window.clearTimeout(this.cloudJoinTimeout);
+        window.clearTimeout(this.ntfyBackupTimer);
+        window.clearTimeout(this.bcJoinTimeout);
+        this.cloudJoinRetryTimer = 0;
+        this.clearCloudRoomSubscriptions(roomCode);
+        pending.callbacks.onError?.(String(msg.message ?? 'Gagal menyertai bilik.'));
+        return;
+      }
+      if (
+        kind === '_pkt' &&
+        this.cloudRoomCode === roomCode &&
+        this.cloudRoomRole === 'guest' &&
+        msg.senderId !== this.clientId &&
+        msg.pkt
+      ) {
+        this.packetListener?.(msg.pkt as OnlineGamePacket);
       }
     }
   }
@@ -763,14 +885,42 @@ export class OnlineMatchController {
       },
       () => {
         void (async () => {
-          const client = await this.ensureCloudClient();
-          if (client && this.hostedRoomInfo?.code === code) {
+          const ntfy = this.ensureNtfyClient();
+          const mqttPromise = this.ensureCloudClient();
+          const ntfyPromise = ntfy
+            ? ntfy.subscribeTopics([this.getNtfyTopic('to_host', code)])
+            : Promise.resolve(false);
+
+          let createdEmitted = false;
+          const tryEmitCreated = () => {
+            if (createdEmitted || this.hostedRoomInfo?.code !== code) return;
+            createdEmitted = true;
             this.cloudRoomCode = code;
             this.cloudRoomRole = 'host';
-            client.subscribe(`${MQTT_PREFIX}/r/${code}/to_host`);
             callbacks.onRoomCreated?.(code, 'ws');
-          } else if (this.hostedRoomInfo?.code === code) {
-            callbacks.onRoomCreated?.(code, 'local');
+          };
+
+          void mqttPromise.then((client) => {
+            if (client && this.hostedRoomInfo?.code === code) {
+              client.subscribe(this.getMqttTopic('to_host', code));
+              tryEmitCreated();
+            }
+          });
+
+          void ntfyPromise.then((ok) => {
+            if (ok && this.hostedRoomInfo?.code === code) {
+              tryEmitCreated();
+            }
+          });
+
+          const [mqttRes, ntfyRes] = await Promise.all([mqttPromise, ntfyPromise]);
+          if (this.hostedRoomInfo?.code !== code) return;
+          if (!mqttRes && !ntfyRes) {
+            this.hostedRoomInfo = null;
+            this.roomCode = null;
+            callbacks.onError?.(
+              'Gagal menyambung ke pelayan dalam talian. Sila semak sambungan internet anda.'
+            );
           }
         })();
       }
@@ -812,6 +962,7 @@ export class OnlineMatchController {
             bc.removeEventListener('message', tempHandler);
             window.clearTimeout(this.bcJoinTimeout);
             window.clearTimeout(this.cloudJoinTimeout);
+            window.clearTimeout(this.ntfyBackupTimer);
             window.clearInterval(this.cloudJoinRetryTimer);
             this.cloudJoinRetryTimer = 0;
             this.cloudJoinPending = null;
@@ -846,49 +997,89 @@ export class OnlineMatchController {
         }, 4500);
       }
 
-      // 2. Simultaneously join over Cloud WSS relay (cross-device on Vercel / HTTPS)
+      // 2. Join via Cloud MQTT + automatic Port-443 Ntfy fallback/bridge (Vercel cross-device)
       this.cloudJoinPending = { code, playerName, skinId, fallbackArenaId, callbacks };
       void (async () => {
-        const client = await this.ensureCloudClient();
-        if (!this.cloudJoinPending || this.cloudJoinPending.code !== code) return;
+        let ntfyActive = false;
+        let mqttActive = false;
 
-        if (!client) {
-          this.cloudJoinPending = null;
-          if (!bc) {
-            callbacks.onError?.(`Gagal menyambung ke pelayan dalam talian.`);
-          } else {
-            this.cloudJoinTimeout = window.setTimeout(() => {
-              callbacks.onError?.(`Kod bilik "${code}" tidak dijumpai atau sudah tamat tempoh.`);
-            }, 1600);
-          }
-          return;
-        }
+        const activateNtfyJoin = async () => {
+          if (ntfyActive || !this.cloudJoinPending || this.cloudJoinPending.code !== code) return false;
+          const ntfy = this.ensureNtfyClient();
+          if (!ntfy) return false;
+          const ok = await ntfy.subscribeTopics([this.getNtfyTopic('to_guest', code)]);
+          if (!ok || !this.cloudJoinPending || this.cloudJoinPending.code !== code) return false;
+          ntfyActive = true;
+          this.publishCloud('ntfy', 'to_host', code, {
+            kind: '_join_req',
+            senderId: this.clientId,
+            playerName,
+            skinId,
+          });
+          return true;
+        };
 
-        client.subscribe(`${MQTT_PREFIX}/r/${code}/to_guest`);
-        const sendJoinReq = () => {
-          client.publish(
-            `${MQTT_PREFIX}/r/${code}/to_host`,
-            JSON.stringify({
+        const sendActiveJoinReq = () => {
+          if (!this.cloudJoinPending || this.cloudJoinPending.code !== code) return;
+          if (mqttActive && this.cloudClient?.isConnected()) {
+            this.publishCloud('mqtt', 'to_host', code, {
               kind: '_join_req',
               senderId: this.clientId,
               playerName,
               skinId,
-            })
-          );
+            });
+          }
+          if (ntfyActive) {
+            this.publishCloud('ntfy', 'to_host', code, {
+              kind: '_join_req',
+              senderId: this.clientId,
+              playerName,
+              skinId,
+            });
+          }
         };
-        window.setTimeout(sendJoinReq, 60);
+
+        const client = await this.ensureCloudClient();
+        if (!this.cloudJoinPending || this.cloudJoinPending.code !== code) return;
+
+        if (client) {
+          mqttActive = true;
+          client.subscribe(this.getMqttTopic('to_guest', code));
+          window.setTimeout(sendActiveJoinReq, 60);
+          // If Host is behind a :8884 firewall using Port-443 Ntfy, bridge automatically after 1.3s
+          this.ntfyBackupTimer = window.setTimeout(() => {
+            void activateNtfyJoin();
+          }, 1300);
+        } else {
+          // Port 8884 blocked or HiveMQ unreachable -> immediately use Port-443 Ntfy
+          const ok = await activateNtfyJoin();
+          if (!this.cloudJoinPending || this.cloudJoinPending.code !== code) return;
+          if (!ok) {
+            this.cloudJoinPending = null;
+            if (!bc) {
+              callbacks.onError?.('Gagal menyambung ke pelayan dalam talian.');
+            } else {
+              this.cloudJoinTimeout = window.setTimeout(() => {
+                callbacks.onError?.(`Kod bilik "${code}" tidak dijumpai atau sudah tamat tempoh.`);
+              }, 1600);
+            }
+            return;
+          }
+        }
+
         this.cloudJoinRetryTimer = window.setInterval(() => {
-          if (this.cloudJoinPending?.code === code) sendJoinReq();
-        }, 1100);
+          if (this.cloudJoinPending?.code === code) sendActiveJoinReq();
+        }, 1200);
 
         this.cloudJoinTimeout = window.setTimeout(() => {
           if (this.cloudJoinPending?.code !== code) return;
           this.cloudJoinPending = null;
           window.clearInterval(this.cloudJoinRetryTimer);
+          window.clearTimeout(this.ntfyBackupTimer);
           this.cloudJoinRetryTimer = 0;
           this.clearCloudRoomSubscriptions(code);
           callbacks.onError?.(`Kod bilik "${code}" tidak dijumpai atau sudah tamat tempoh.`);
-        }, 4800);
+        }, 8000);
       })();
     };
 
@@ -932,24 +1123,46 @@ export class OnlineMatchController {
     const startCloudQueue = () => {
       void (async () => {
         const client = await this.ensureCloudClient();
-        if (!client || !this.queued1v1Info) return;
-        client.subscribe(`${MQTT_PREFIX}/p/${this.clientId}`);
-        client.subscribe(`${MQTT_PREFIX}/q1v1`);
-        const sendSeek = () => {
-          if (!this.queued1v1Info) return;
-          client.publish(
-            `${MQTT_PREFIX}/q1v1`,
-            JSON.stringify({
+        if (!this.queued1v1Info) return;
+
+        if (client) {
+          client.subscribe(this.getMqttTopic('inbox', this.clientId));
+          client.subscribe(this.getMqttTopic('q1v1'));
+          const sendSeekMqtt = () => {
+            if (!this.queued1v1Info) return;
+            this.publishCloud('mqtt', 'q1v1', '', {
               kind: '_q_seek',
               senderId: this.clientId,
               playerName: this.queued1v1Info.playerName,
               skinId: this.queued1v1Info.skinId,
               arenaId: this.queued1v1Info.arenaId,
-            })
-          );
+            });
+          };
+          window.setTimeout(sendSeekMqtt, 50);
+          this.cloudSeekTimer = window.setInterval(sendSeekMqtt, 950);
+          return;
+        }
+
+        // Port-443 Ntfy fallback when :8884 is blocked
+        const ntfy = this.ensureNtfyClient();
+        if (!ntfy || !this.queued1v1Info) return;
+        const ok = await ntfy.subscribeTopics([
+          this.getNtfyTopic('inbox', this.clientId),
+          this.getNtfyTopic('q1v1'),
+        ]);
+        if (!ok || !this.queued1v1Info) return;
+        const sendSeekNtfy = () => {
+          if (!this.queued1v1Info) return;
+          this.publishCloud('ntfy', 'q1v1', '', {
+            kind: '_q_seek',
+            senderId: this.clientId,
+            playerName: this.queued1v1Info.playerName,
+            skinId: this.queued1v1Info.skinId,
+            arenaId: this.queued1v1Info.arenaId,
+          });
         };
-        window.setTimeout(sendSeek, 50);
-        this.cloudSeekTimer = window.setInterval(sendSeek, 950);
+        sendSeekNtfy();
+        this.cloudSeekTimer = window.setInterval(sendSeekNtfy, 1200);
       })();
     };
 
@@ -961,14 +1174,15 @@ export class OnlineMatchController {
       startCloudQueue
     );
 
-    // If no live human joins within 3.2s, pair seamlessly with an Online Challenger so 1v1 is always playable
+    // Pair with a live human if found within 5s, otherwise pair seamlessly with an Online Challenger
     this.quickFallbackTimer = window.setTimeout(() => {
       if (!this.queued1v1Info) return;
       const info = this.queued1v1Info;
       this.queued1v1Info = null;
       window.clearInterval(this.cloudSeekTimer);
       this.cloudSeekTimer = 0;
-      this.cloudClient?.unsubscribe(`${MQTT_PREFIX}/q1v1`);
+      this.cloudClient?.unsubscribe(this.getMqttTopic('q1v1'));
+      this.ntfyClient?.unsubscribeTopics([this.getNtfyTopic('q1v1')]);
       this.closeWsOnly();
       const oppName =
         ONLINE_CHALLENGERS[Math.floor(Math.random() * ONLINE_CHALLENGERS.length)];
@@ -989,7 +1203,7 @@ export class OnlineMatchController {
       };
       this.activeSession = session;
       info.callbacks.onMatched(session);
-    }, 3200);
+    }, 5000);
   }
 
   public sendPacket(packet: OnlineGamePacket): void {
@@ -1002,17 +1216,28 @@ export class OnlineMatchController {
           payload: packet,
         })
       );
-    } else if (this.cloudRoomCode && this.cloudRoomRole && this.cloudClient?.isConnected()) {
+      return;
+    }
+    if (this.cloudRoomCode && this.cloudRoomRole && this.cloudRoomTransport) {
       const lane = this.cloudRoomRole === 'host' ? 'to_guest' : 'to_host';
-      this.cloudClient.publish(
-        `${MQTT_PREFIX}/r/${this.cloudRoomCode}/${lane}`,
-        JSON.stringify({
+      if (this.cloudRoomTransport === 'ntfy') {
+        this.publishCloud('ntfy', lane, this.cloudRoomCode, {
           kind: '_pkt',
           senderId: this.clientId,
           pkt: packet,
-        })
-      );
-    } else if (this.bc) {
+        });
+        return;
+      }
+      if (this.cloudClient?.isConnected()) {
+        this.publishCloud('mqtt', lane, this.cloudRoomCode, {
+          kind: '_pkt',
+          senderId: this.clientId,
+          pkt: packet,
+        });
+        return;
+      }
+    }
+    if (this.bc) {
       this.bc.postMessage({
         senderId: this.clientId,
         type: 'bc_relay',
@@ -1026,6 +1251,7 @@ export class OnlineMatchController {
     window.clearTimeout(this.quickFallbackTimer);
     window.clearTimeout(this.bcJoinTimeout);
     window.clearTimeout(this.cloudJoinTimeout);
+    window.clearTimeout(this.ntfyBackupTimer);
     window.clearInterval(this.cloudSeekTimer);
     window.clearInterval(this.cloudJoinRetryTimer);
     this.cloudSeekTimer = 0;
@@ -1036,7 +1262,8 @@ export class OnlineMatchController {
     if (this.cloudJoinPending) {
       this.clearCloudRoomSubscriptions(this.cloudJoinPending.code);
     }
-    this.cloudClient?.unsubscribe(`${MQTT_PREFIX}/q1v1`);
+    this.cloudClient?.unsubscribe(this.getMqttTopic('q1v1'));
+    this.ntfyClient?.unsubscribeTopics([this.getNtfyTopic('q1v1')]);
     this.hostedRoomInfo = null;
     this.queued1v1Info = null;
     this.cloudJoinPending = null;
@@ -1054,6 +1281,7 @@ export class OnlineMatchController {
     this.clearCloudRoomSubscriptions(this.cloudRoomCode);
     this.cloudRoomCode = null;
     this.cloudRoomRole = null;
+    this.cloudRoomTransport = null;
     this.roomCode = null;
     this.activeSession = null;
   }
@@ -1068,6 +1296,7 @@ export class OnlineMatchController {
       );
       this.cloudClient.dispose();
     }
+    this.ntfyClient?.dispose();
     window.clearTimeout(this.presenceReconnectTimer);
     window.clearInterval(this.presencePingTimer);
     if (this.presenceWs) {

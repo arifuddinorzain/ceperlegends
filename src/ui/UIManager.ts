@@ -1400,6 +1400,7 @@ export class UIManager {
 
   private openOnlineLobbyModal(): void {
     this.onlineCtrl.cancelSearch();
+    this.onlineCtrl.warmupCloud();
     const savedName = this.getSavedPlayerName();
 
     const leafClusterSvg = `
@@ -1583,14 +1584,14 @@ export class UIManager {
     const btnCancel1v1 = this.modalEl.querySelector('#btn-online-cancel-1v1') as HTMLButtonElement;
     const sub1v1El = this.modalEl.querySelector('#online-1v1-sub') as HTMLElement;
     let searchTimerId: number | null = null;
-    let searchRemainingSec = 3;
+    let searchRemainingSec = 5;
 
     const clearSearchTimer = () => {
       if (searchTimerId !== null) {
         window.clearInterval(searchTimerId);
         searchTimerId = null;
       }
-      searchRemainingSec = 3;
+      searchRemainingSec = 5;
     };
 
     const setSearching1v1 = (searching: boolean) => {
@@ -1599,7 +1600,7 @@ export class UIManager {
       btnCancel1v1.classList.toggle('hidden', !searching);
       sub1v1El.classList.toggle('is-searching', searching);
       if (searching) {
-        searchRemainingSec = 3;
+        searchRemainingSec = 5;
         sub1v1El.innerHTML = `<span class="online-pulse-dot" aria-hidden="true"></span> Mencari lawan.. <span id="online-1v1-secs">${searchRemainingSec}s</span>`;
         searchTimerId = window.setInterval(() => {
           if (!sub1v1El.isConnected) {
@@ -1699,6 +1700,8 @@ export class UIManager {
       );
       setSearching1v1(false);
       friendsMsgEl.classList.add('hidden');
+      btnCreate.disabled = true;
+      btnCreate.textContent = '⏳ Membuka bilik...';
 
       this.onlineCtrl.createFriendRoom(
         playerName,
@@ -1706,13 +1709,19 @@ export class UIManager {
         bestOnlineSkinId,
         {
           onRoomCreated: (code) => {
+            btnCreate.disabled = false;
+            btnCreate.textContent = '🏠 Cipta Kod Bilik';
             createdCodeEl.textContent = code;
             btnCreate.classList.add('hidden');
             createdBar.classList.remove('hidden');
             waitLineEl.classList.remove('hidden');
           },
           onMatched: onMatchedSession,
-          onError: (msg) => showFriendsMsg(msg, true),
+          onError: (msg) => {
+            btnCreate.disabled = false;
+            btnCreate.textContent = '🏠 Cipta Kod Bilik';
+            showFriendsMsg(msg, true);
+          },
         }
       );
     });
