@@ -2888,7 +2888,7 @@ export class UIManager {
       <div class="modal-card modal-card-narrow" style="text-align:center;">
         <div class="modal-header" style="position:relative;">
           <h2 class="modal-title" style="margin:0 auto;">Menu</h2>
-          <button id="pause-close-x" class="btn-hud btn-hud-icon modal-close-btn" style="position:absolute;right:0;" title="Tutup" aria-label="Tutup">✕</button>
+          <button id="pause-close-x" class="btn-hud btn-hud-icon modal-close-btn pause-close-btn" title="Tutup" aria-label="Tutup">✕</button>
         </div>
         <div class="modal-body">
           <div class="menu-nav">
@@ -4136,7 +4136,7 @@ export class UIManager {
     document.querySelectorAll('.reward-overlay, .fly-coin, .tap-spark').forEach((el) => el.remove());
 
     const overlay = document.createElement('div');
-    overlay.className = 'reward-overlay';
+    overlay.className = 'reward-overlay interactive';
 
     const isSecret = summary.rewardType === 'secret';
     const isSkin = summary.rewardType === 'skin' && Boolean(summary.unlockedSkin);
