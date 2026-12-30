@@ -209,7 +209,10 @@ export class OnlineMatchController {
   private async ensureCloudClient(): Promise<MqttWsClient | null> {
     if (typeof window === 'undefined' || typeof WebSocket === 'undefined') return null;
     if (!this.cloudClient) {
-      this.cloudClient = new MqttWsClient(this.clientId);
+      this.cloudClient = new MqttWsClient(this.clientId, undefined, {
+        topic: `${MQTT_PREFIX}/presence`,
+        message: JSON.stringify({ cid: this.clientId, t: 'bye' }),
+      });
       this.cloudClient.onMessage((topic, payload) => this.handleCloudMessage(topic, payload));
       this.cloudClient.onStatus((ok) => {
         if (ok) {
@@ -1350,7 +1353,11 @@ export class OnlineMatchController {
         JSON.stringify({ cid: this.clientId, t: 'bye' })
       );
     }
+    this.cloudClient?.dispose();
+    this.cloudClient = null;
     this.ntfyClient?.dispose();
+    this.ntfyClient = null;
+    this.presenceStarted = false;
     window.clearTimeout(this.presenceReconnectTimer);
     window.clearInterval(this.presencePingTimer);
     if (this.presenceWs) {
@@ -1360,6 +1367,12 @@ export class OnlineMatchController {
         // Ignore
       }
       this.presenceWs = null;
+    }
+  }
+
+  public resumePresenceAfterRestore(): void {
+    if (!this.presenceStarted && this.presenceListeners.size > 0) {
+      this.startPresenceTracker();
     }
   }
 

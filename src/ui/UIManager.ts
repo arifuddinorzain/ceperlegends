@@ -125,7 +125,14 @@ export class UIManager {
     this.registerWebsiteVisit();
     this.renderMainMenu();
     if (typeof window !== 'undefined') {
-      window.addEventListener('beforeunload', () => this.onlineCtrl.notifyAppClosing());
+      const handleLeave = () => this.onlineCtrl.notifyAppClosing();
+      window.addEventListener('pagehide', handleLeave);
+      window.addEventListener('beforeunload', handleLeave);
+      window.addEventListener('pageshow', (ev) => {
+        if (ev.persisted) {
+          this.onlineCtrl.resumePresenceAfterRestore();
+        }
+      });
     }
   }
 
@@ -189,6 +196,16 @@ export class UIManager {
       .catch(() => {
         // Keep last known cached global count if offline
       });
+  }
+
+  private renderGoldCoinSvg(sizePx = 20): string {
+    return `<svg class="gold-coin-svg" width="${sizePx}" height="${sizePx}" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <circle cx="16" cy="16" r="14.5" fill="#f59e0b" stroke="#78350f" stroke-width="1.8"/>
+      <circle cx="16" cy="15.4" r="12.5" fill="#facc15"/>
+      <circle cx="16" cy="15.6" r="9.6" fill="#eab308" stroke="#92400e" stroke-width="1.4"/>
+      <path d="M8.5 9.2C11.2 6.5 15.8 5.8 19.6 7" stroke="#fef9c3" stroke-width="1.8" stroke-linecap="round"/>
+      <polygon points="16,9.4 18,13.4 22.4,14 19.2,17.1 20,21.5 16,19.4 12,21.5 12.8,17.1 9.6,14 14,13.4" fill="#fef08a" stroke="#92400e" stroke-width="1" stroke-linejoin="round"/>
+    </svg>`;
   }
 
   private updateSiteVisitCountUI(): void {
@@ -775,7 +792,7 @@ export class UIManager {
         </div>
         <div class="stats-row">
           <div class="stat-item">
-            <span class="stat-num gold" id="menu-coin-val">🪙 ${this.game.progress.coins}</span>
+            <span class="stat-num gold" id="menu-coin-val">${this.renderGoldCoinSvg(20)} ${this.game.progress.coins}</span>
             <span class="stat-lbl">Syiling</span>
           </div>
           <div class="stat-item">
@@ -2746,7 +2763,7 @@ export class UIManager {
             <div style="font-size:0.82rem;color:#e7d7b8;margin-top:2px;">Pilih set 5 tudung botol untuk dimainkan.</div>
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
-            <span class="coin-badge">🪙 ${prog.coins}</span>
+            <span class="coin-badge">${this.renderGoldCoinSvg(18)} ${prog.coins}</span>
             <button id="modal-close" class="btn-hud btn-hud-icon modal-close-btn" title="Tutup" aria-label="Tutup">✕</button>
           </div>
         </div>
@@ -2774,7 +2791,7 @@ export class UIManager {
                       ? `<button class="btn-hud btn-hud-cyan" style="width:100%;justify-content:center;" disabled>✓ Dipakai</button>`
                       : unlocked
                         ? `<button class="btn-hud" style="width:100%;justify-content:center;" data-equip="${skin.id}">Pakai Ceper</button>`
-                        : `<button class="btn-trad btn-trad-primary" style="width:100%;justify-content:center;padding:8px 12px;" data-unlock="${skin.id}">🪙 ${skin.unlockCost}</button>`
+                        : `<button class="btn-trad btn-trad-primary" style="width:100%;justify-content:center;padding:8px 12px;gap:6px;" data-unlock="${skin.id}">${this.renderGoldCoinSvg(17)} ${skin.unlockCost}</button>`
                   }
                 </div>`;
             }).join('')}
@@ -3279,7 +3296,7 @@ export class UIManager {
     if (type === 'skin') {
       return '<span style="color:#0369a1;">🧢 Skin Ceper</span>';
     }
-    return `<span style="color:#92400e;">+${coins} 🪙 Syiling</span>`;
+    return `<span style="color:#92400e;display:inline-flex;align-items:center;gap:4px;">+${coins} ${this.renderGoldCoinSvg(16)} Syiling</span>`;
   }
 
   private renderSkinUnlockMarkup(skin: CapSkinDefinition, bonusCoins: number): string {
@@ -3298,7 +3315,7 @@ export class UIManager {
           <span class="end-rarity-stamp stamp-${skin.rarity}">${rarityMap[skin.rarity]}</span>
         </div>
         <div class="end-skin-title">${skin.name}</div>
-        <div class="end-skin-sub">Skin Ceper Baharu Dibuka!${bonusCoins > 0 ? ` (+${bonusCoins} 🪙)` : ''}</div>
+        <div class="end-skin-sub">Skin Ceper Baharu Dibuka!${bonusCoins > 0 ? ` (+${bonusCoins} ${this.renderGoldCoinSvg(15)})` : ''}</div>
       </div>
     `;
   }
@@ -3658,7 +3675,7 @@ export class UIManager {
       <div class="redeem-stage" id="redeem-stage" role="dialog" aria-label="Tebus Kod">
         <div class="daily-topbar-wallet">
           <div class="end-coin-wallet" id="redeem-coin-wallet" title="Syiling Anda">
-            <span>🪙</span>
+            ${this.renderGoldCoinSvg(22)}
             <span class="coin-wallet-val">${this.game.progress.coins}</span>
           </div>
         </div>
@@ -3752,7 +3769,7 @@ export class UIManager {
         });
         const menuCoinEl = this.menuEl.querySelector('#menu-coin-val');
         if (menuCoinEl) {
-          menuCoinEl.textContent = `🪙 ${res.coinsAfter}`;
+          menuCoinEl.innerHTML = `${this.renderGoldCoinSvg(20)} ${res.coinsAfter}`;
         }
         return;
       }
@@ -3827,7 +3844,7 @@ export class UIManager {
       <div class="daily-reward-stage">
         <div class="daily-topbar-wallet">
           <div class="end-coin-wallet" id="daily-coin-wallet" title="Syiling Anda">
-            <span>🪙</span>
+            ${this.renderGoldCoinSvg(22)}
             <span class="coin-wallet-val">${this.game.progress.coins}</span>
           </div>
         </div>
@@ -3868,7 +3885,7 @@ export class UIManager {
       this.modalEl.classList.add('hidden');
       const menuCoinEl = this.menuEl.querySelector('#menu-coin-val');
       if (menuCoinEl) {
-        menuCoinEl.textContent = `🪙 ${this.game.progress.coins}`;
+        menuCoinEl.innerHTML = `${this.renderGoldCoinSvg(20)} ${this.game.progress.coins}`;
       }
       const dailyBtn = this.menuEl.querySelector('#menu-daily-reward');
       if (dailyBtn && !this.game.getDailyRewardStatus().canClaimToday) {
@@ -3919,7 +3936,7 @@ export class UIManager {
 
         const menuCoinEl = this.menuEl.querySelector('#menu-coin-val');
         if (menuCoinEl) {
-          menuCoinEl.textContent = `🪙 ${res.coinsAfter}`;
+          menuCoinEl.innerHTML = `${this.renderGoldCoinSvg(20)} ${res.coinsAfter}`;
         }
         const dailyBtn = this.menuEl.querySelector('#menu-daily-reward');
         if (dailyBtn) {
@@ -4187,7 +4204,7 @@ export class UIManager {
       }
       return `
         <div class="reward-reveal-card" id="reward-origin">
-          <div class="reward-coin-emblem">🪙</div>
+          <div class="reward-coin-emblem">${this.renderGoldCoinSvg(64)}</div>
           <div class="reward-amount-big">+${summary.coinsEarned} Syiling!</div>
         </div>
       `;
@@ -4196,7 +4213,7 @@ export class UIManager {
     overlay.innerHTML = `
       <div class="reward-topbar">
         <div class="end-coin-wallet" id="reward-coin-wallet" title="Syiling Anda">
-          <span>🪙</span>
+          ${this.renderGoldCoinSvg(22)}
           <span id="end-coin-val">${summary.coinsBefore}</span>
         </div>
       </div>

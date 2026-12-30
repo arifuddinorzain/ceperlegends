@@ -53,9 +53,15 @@ export interface MqttMessageHandler {
   (topic: string, payload: string): void;
 }
 
+export interface MqttWillOptions {
+  topic: string;
+  message: string;
+}
+
 export class MqttWsClient {
   private brokers: string[];
   private clientId: string;
+  private will: MqttWillOptions | null;
   private ws: WebSocket | null = null;
   private connected = false;
   private connectingPromise: Promise<boolean> | null = null;
@@ -75,10 +81,12 @@ export class MqttWsClient {
     brokers: string[] = [
       // Single deterministic global broker avoids split-brain across rooms/matchmaking
       'wss://broker.hivemq.com:8884/mqtt',
-    ]
+    ],
+    will: MqttWillOptions | null = null
   ) {
     this.clientId = clientId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 23) || 'ceper_client';
     this.brokers = brokers;
+    this.will = will;
 
     if (typeof document !== 'undefined' && typeof window !== 'undefined') {
       const onResume = () => {
@@ -188,10 +196,15 @@ export class MqttWsClient {
       ws.addEventListener('open', () => {
         const protoName = encodeUtf8String('MQTT');
         const protoLevel = new Uint8Array([4]); // MQTT 3.1.1
-        const connectFlags = new Uint8Array([0x02]); // Clean session
-        const keepAlive = new Uint8Array([0, 30]); // 30s
+        const hasWill = Boolean(this.will?.topic);
+        const connectFlags = new Uint8Array([hasWill ? 0x06 : 0x02]); // Clean session (+ Will Flag)
+        const keepAlive = new Uint8Array([0, 15]); // 15s keepAlive for faster LWT offline detection
         const cidBytes = encodeUtf8String(`${this.clientId}_${Math.floor(Math.random() * 999)}`);
-        const connectPkt = buildMqttPacket(0x10, protoName, protoLevel, connectFlags, keepAlive, cidBytes);
+        const parts: Uint8Array[] = [protoName, protoLevel, connectFlags, keepAlive, cidBytes];
+        if (hasWill && this.will) {
+          parts.push(encodeUtf8String(this.will.topic), encodeUtf8String(this.will.message));
+        }
+        const connectPkt = buildMqttPacket(0x10, ...parts);
         try {
           ws.send(connectPkt);
         } catch {
@@ -334,7 +347,7 @@ export class MqttWsClient {
           // Ignore send errors on closing socket
         }
       }
-    }, 15000);
+    }, 8000);
   }
 
   private nextPacketId(): number {
