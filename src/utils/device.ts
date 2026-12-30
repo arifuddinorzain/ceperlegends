@@ -128,10 +128,18 @@ export function applyUiRootScale(
 ): number {
   const scale = computeUiScale(viewW, viewH);
   activeUiScale = scale;
+  const isTouchHud = isMobileDevice() || scale < 0.999;
   if (typeof document !== 'undefined' && document.body) {
-    document.body.classList.toggle('is-touch-hud', isMobileDevice() || scale < 0.999);
+    document.body.classList.toggle('is-touch-hud', isTouchHud);
   }
   if (!uiRoot) return scale;
+
+  if (isTouchHud) {
+    const hudTouchScale = Math.min(1.58, Math.max(1.3, 0.86 / Math.max(0.25, scale)));
+    uiRoot.style.setProperty('--hud-touch-scale', hudTouchScale.toFixed(3));
+  } else {
+    uiRoot.style.removeProperty('--hud-touch-scale');
+  }
 
   if (scale < 0.999) {
     const virtualW = viewW / scale;
