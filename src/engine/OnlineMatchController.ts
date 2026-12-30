@@ -4,8 +4,22 @@ import {
   OnlineMatchSession,
   OnlineSubMode,
 } from '../types/game';
+import { MqttWsClient } from './MqttWsClient';
 
 const BC_CHANNEL_NAME = 'ceper_online_relay_v1';
+const MQTT_PREFIX = 'ceperlegends/v1';
+
+function isLocalDevHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hostname;
+  return (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h === '[::1]' ||
+    h.endsWith('.local') ||
+    /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)
+  );
+}
 
 const ONLINE_CHALLENGERS = [
   'HafizPro_99',
@@ -50,12 +64,16 @@ export function generateFriendRoomCode(): string {
 }
 
 /**
- * Coordinates Online 1v1 matchmaking and VS Friends room-code lobbies over Vite WebSocket relay
- * with transparent same-browser BroadcastChannel fallback.
+ * Coordinates Online 1v1 matchmaking and VS Friends room-code lobbies.
+ * - Local Vite dev server: uses built-in `/__ceper_ws` WebSocket relay.
+ * - Static deployments (Vercel, GitHub Pages, Netlify): automatically uses Cloud WSS relay
+ *   (`MqttWsClient`) so cross-device Online 1v1, VS Friends room codes & live presence work worldwide.
+ * - Offline same-browser fallback: uses `BroadcastChannel`.
  */
 export class OnlineMatchController {
   private ws: WebSocket | null = null;
   private wsReady = false;
+  private localRelayAvailable: boolean | null = isLocalDevHost() ? null : false;
   private presenceWs: WebSocket | null = null;
   private presenceWsReady = false;
   private presenceStarted = false;
@@ -65,6 +83,19 @@ export class OnlineMatchController {
   private onlineUserCount = 1;
   private presenceListeners = new Set<(count: number) => void>();
   private bc: BroadcastChannel | null = null;
+  private cloudClient: MqttWsClient | null = null;
+  private cloudRoomCode: string | null = null;
+  private cloudRoomRole: 'host' | 'guest' | null = null;
+  private cloudSeekTimer = 0;
+  private cloudJoinRetryTimer = 0;
+  private cloudJoinTimeout = 0;
+  private cloudJoinPending: {
+    code: string;
+    playerName: string;
+    skinId: string;
+    fallbackArenaId: ArenaId;
+    callbacks: OnlineLobbyCallbacks;
+  } | null = null;
   private clientId = `c_${Math.random().toString(36).slice(2, 10)}`;
   private roomCode: string | null = null;
   private activeSession: OnlineMatchSession | null = null;
@@ -112,12 +143,276 @@ export class OnlineMatchController {
   private refreshBcOnlineCount(): void {
     if (this.presenceWsReady) return;
     const now = Date.now();
+    const ttl = this.cloudClient?.isConnected() ? 22000 : 9000;
     for (const [peerId, seenAt] of this.presencePeers) {
-      if (now - seenAt > 9000) {
+      if (now - seenAt > ttl) {
         this.presencePeers.delete(peerId);
       }
     }
     this.setOnlineUserCount(1 + this.presencePeers.size);
+  }
+
+  private async ensureCloudClient(): Promise<MqttWsClient | null> {
+    if (typeof window === 'undefined' || typeof WebSocket === 'undefined') return null;
+    if (!this.cloudClient) {
+      this.cloudClient = new MqttWsClient(this.clientId);
+      this.cloudClient.onMessage((topic, payload) => this.handleCloudMessage(topic, payload));
+      this.cloudClient.onStatus((ok) => {
+        if (ok) {
+          this.cloudClient?.subscribe(`${MQTT_PREFIX}/presence`);
+          this.cloudClient?.publish(
+            `${MQTT_PREFIX}/presence`,
+            JSON.stringify({ cid: this.clientId, t: 'hi' })
+          );
+        }
+      });
+    }
+    const ok = await this.cloudClient.connect();
+    if (ok) {
+      this.cloudClient.subscribe(`${MQTT_PREFIX}/presence`);
+    }
+    return ok ? this.cloudClient : null;
+  }
+
+  private clearCloudRoomSubscriptions(code: string | null): void {
+    if (!code || !this.cloudClient) return;
+    this.cloudClient.unsubscribe(`${MQTT_PREFIX}/r/${code}/to_host`);
+    this.cloudClient.unsubscribe(`${MQTT_PREFIX}/r/${code}/to_guest`);
+  }
+
+  private handleCloudMessage(topic: string, payload: string): void {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(payload) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    if (topic === `${MQTT_PREFIX}/presence`) {
+      const cid = String(msg.cid ?? '');
+      if (!cid || cid === this.clientId) return;
+      if (msg.t === 'bye') {
+        this.presencePeers.delete(cid);
+      } else {
+        this.presencePeers.set(cid, Date.now());
+      }
+      this.refreshBcOnlineCount();
+      return;
+    }
+
+    if (topic === `${MQTT_PREFIX}/q1v1` || topic === `${MQTT_PREFIX}/p/${this.clientId}`) {
+      const kind = String(msg.kind ?? '');
+      if (kind === '_q_seek' && this.queued1v1Info) {
+        const otherId = String(msg.senderId ?? '');
+        if (!otherId || otherId === this.clientId) return;
+
+        if (this.clientId < otherId) {
+          // Deterministic Host: lower clientId creates room and invites peer
+          const info = this.queued1v1Info;
+          this.queued1v1Info = null;
+          window.clearTimeout(this.quickFallbackTimer);
+          window.clearInterval(this.cloudSeekTimer);
+          this.cloudSeekTimer = 0;
+          this.cloudClient?.unsubscribe(`${MQTT_PREFIX}/q1v1`);
+
+          const code = generateFriendRoomCode();
+          this.roomCode = code;
+          this.cloudRoomCode = code;
+          this.cloudRoomRole = 'host';
+          this.cloudClient?.subscribe(`${MQTT_PREFIX}/r/${code}/to_host`);
+          this.cloudClient?.publish(
+            `${MQTT_PREFIX}/p/${otherId}`,
+            JSON.stringify({
+              kind: '_1v1_offer',
+              roomCode: code,
+              targetId: otherId,
+              hostName: info.playerName,
+              hostSkinId: info.skinId,
+              arenaId: info.arenaId,
+            })
+          );
+
+          const session: OnlineMatchSession = {
+            subMode: 'quick_1v1',
+            isLiveRemote: true,
+            role: 'host',
+            roomCode: code,
+            playerName: info.playerName,
+            playerSkinId: info.skinId,
+            opponentName: String(msg.playerName ?? 'Pencabar 1v1'),
+            opponentSkinId: String(msg.skinId ?? 'classic_wave'),
+            arenaId: info.arenaId,
+            rounds: 3,
+          };
+          this.activeSession = session;
+          info.callbacks.onMatched(session);
+        } else {
+          // Peer is deterministic Host: send our seek directly to peer inbox so pairing is instant
+          this.cloudClient?.publish(
+            `${MQTT_PREFIX}/p/${otherId}`,
+            JSON.stringify({
+              kind: '_q_seek',
+              senderId: this.clientId,
+              playerName: this.queued1v1Info.playerName,
+              skinId: this.queued1v1Info.skinId,
+              arenaId: this.queued1v1Info.arenaId,
+            })
+          );
+        }
+        return;
+      }
+
+      if (kind === '_1v1_offer' && this.queued1v1Info && msg.targetId === this.clientId) {
+        const info = this.queued1v1Info;
+        this.queued1v1Info = null;
+        window.clearTimeout(this.quickFallbackTimer);
+        window.clearInterval(this.cloudSeekTimer);
+        this.cloudSeekTimer = 0;
+        this.cloudClient?.unsubscribe(`${MQTT_PREFIX}/q1v1`);
+
+        const code = String(msg.roomCode ?? '');
+        this.roomCode = code;
+        this.cloudRoomCode = code;
+        this.cloudRoomRole = 'guest';
+        this.cloudClient?.subscribe(`${MQTT_PREFIX}/r/${code}/to_guest`);
+
+        const session: OnlineMatchSession = {
+          subMode: 'quick_1v1',
+          isLiveRemote: true,
+          role: 'guest',
+          roomCode: code,
+          playerName: info.playerName,
+          playerSkinId: info.skinId,
+          opponentName: String(msg.hostName ?? 'Pencabar 1v1'),
+          opponentSkinId: String(msg.hostSkinId ?? 'vintage_cola'),
+          arenaId: (msg.arenaId as ArenaId) ?? info.arenaId,
+          rounds: 3,
+        };
+        this.activeSession = session;
+        info.callbacks.onMatched(session);
+        return;
+      }
+    }
+
+    // Room-scoped host/guest control & relay packets
+    const kind = String(msg.kind ?? '');
+    const roomPrefix = `${MQTT_PREFIX}/r/`;
+    if (topic.startsWith(roomPrefix)) {
+      const rest = topic.slice(roomPrefix.length);
+      const slash = rest.indexOf('/');
+      if (slash <= 0) return;
+      const code = rest.slice(0, slash);
+      const lane = rest.slice(slash + 1);
+
+      if (lane === 'to_host') {
+        if (kind === '_join_req') {
+          const senderId = String(msg.senderId ?? '');
+          if (!senderId || senderId === this.clientId) return;
+          if (this.hostedRoomInfo && this.hostedRoomInfo.code === code) {
+            const info = this.hostedRoomInfo;
+            this.hostedRoomInfo = null;
+            this.roomCode = code;
+            this.cloudRoomCode = code;
+            this.cloudRoomRole = 'host';
+            this.cloudClient?.publish(
+              `${MQTT_PREFIX}/r/${code}/to_guest`,
+              JSON.stringify({
+                kind: '_join_ack',
+                targetId: senderId,
+                roomCode: code,
+                hostName: info.playerName,
+                hostSkinId: info.skinId,
+                arenaId: info.arenaId,
+              })
+            );
+            const session: OnlineMatchSession = {
+              subMode: 'vs_friends',
+              isLiveRemote: true,
+              role: 'host',
+              roomCode: code,
+              playerName: info.playerName,
+              playerSkinId: info.skinId,
+              opponentName: String(msg.playerName ?? 'Kawan'),
+              opponentSkinId: String(msg.skinId ?? 'classic_wave'),
+              arenaId: info.arenaId,
+              rounds: 3,
+            };
+            this.activeSession = session;
+            info.callbacks.onMatched(session);
+          } else if (this.cloudRoomCode === code && this.cloudRoomRole === 'host') {
+            this.cloudClient?.publish(
+              `${MQTT_PREFIX}/r/${code}/to_guest`,
+              JSON.stringify({
+                kind: '_join_err',
+                targetId: senderId,
+                message: `Bilik "${code}" sudah penuh (2/2 pemain).`,
+              })
+            );
+          }
+          return;
+        }
+        if (
+          kind === '_pkt' &&
+          this.cloudRoomCode === code &&
+          this.cloudRoomRole === 'host' &&
+          msg.senderId !== this.clientId &&
+          msg.pkt
+        ) {
+          this.packetListener?.(msg.pkt as OnlineGamePacket);
+        }
+        return;
+      }
+
+      if (lane === 'to_guest') {
+        if (kind === '_join_ack' && this.cloudJoinPending?.code === code && msg.targetId === this.clientId) {
+          const pending = this.cloudJoinPending;
+          this.cloudJoinPending = null;
+          window.clearInterval(this.cloudJoinRetryTimer);
+          this.cloudJoinRetryTimer = 0;
+          window.clearTimeout(this.cloudJoinTimeout);
+          window.clearTimeout(this.bcJoinTimeout);
+
+          this.roomCode = code;
+          this.cloudRoomCode = code;
+          this.cloudRoomRole = 'guest';
+          const session: OnlineMatchSession = {
+            subMode: 'vs_friends',
+            isLiveRemote: true,
+            role: 'guest',
+            roomCode: code,
+            playerName: pending.playerName,
+            playerSkinId: pending.skinId,
+            opponentName: String(msg.hostName ?? 'Kawan'),
+            opponentSkinId: String(msg.hostSkinId ?? 'vintage_cola'),
+            arenaId: (msg.arenaId as ArenaId) ?? pending.fallbackArenaId,
+            rounds: 3,
+          };
+          this.activeSession = session;
+          pending.callbacks.onMatched(session);
+          return;
+        }
+        if (kind === '_join_err' && this.cloudJoinPending?.code === code && msg.targetId === this.clientId) {
+          const pending = this.cloudJoinPending;
+          this.cloudJoinPending = null;
+          window.clearInterval(this.cloudJoinRetryTimer);
+          this.cloudJoinRetryTimer = 0;
+          window.clearTimeout(this.cloudJoinTimeout);
+          window.clearTimeout(this.bcJoinTimeout);
+          this.clearCloudRoomSubscriptions(code);
+          pending.callbacks.onError?.(String(msg.message ?? 'Gagal menyertai bilik.'));
+          return;
+        }
+        if (
+          kind === '_pkt' &&
+          this.cloudRoomCode === code &&
+          this.cloudRoomRole === 'guest' &&
+          msg.senderId !== this.clientId &&
+          msg.pkt
+        ) {
+          this.packetListener?.(msg.pkt as OnlineGamePacket);
+        }
+      }
+    }
   }
 
   private startPresenceTracker(): void {
@@ -131,9 +426,20 @@ export class OnlineMatchController {
           senderId: this.clientId,
           type: 'bc_presence_ping',
         });
+        if (this.cloudClient?.isConnected()) {
+          this.cloudClient.publish(
+            `${MQTT_PREFIX}/presence`,
+            JSON.stringify({ cid: this.clientId, t: 'hi' })
+          );
+        }
         this.refreshBcOnlineCount();
       }
-    }, 4000);
+    }, 8000);
+
+    if (this.localRelayAvailable === false) {
+      void this.ensureCloudClient();
+      return;
+    }
 
     const connectPresence = () => {
       if (typeof WebSocket === 'undefined') return;
@@ -143,6 +449,7 @@ export class OnlineMatchController {
         const ws = new WebSocket(url);
         this.presenceWs = ws;
         ws.addEventListener('open', () => {
+          this.localRelayAvailable = true;
           this.presenceWsReady = true;
         });
         ws.addEventListener('message', (ev) => {
@@ -156,9 +463,17 @@ export class OnlineMatchController {
           }
         });
         const scheduleReconnect = () => {
+          const everConnected = this.presenceWsReady;
           this.presenceWsReady = false;
-          this.refreshBcOnlineCount();
           if (this.presenceWs === ws) this.presenceWs = null;
+          if (!everConnected) {
+            // Hosted statically (e.g. Vercel / preview) -> switch permanently to Cloud WSS relay
+            this.localRelayAvailable = false;
+            void this.ensureCloudClient();
+            this.refreshBcOnlineCount();
+            return;
+          }
+          this.refreshBcOnlineCount();
           window.clearTimeout(this.presenceReconnectTimer);
           this.presenceReconnectTimer = window.setTimeout(connectPresence, 4000);
         };
@@ -166,6 +481,8 @@ export class OnlineMatchController {
         ws.addEventListener('error', scheduleReconnect);
       } catch {
         this.presenceWsReady = false;
+        this.localRelayAvailable = false;
+        void this.ensureCloudClient();
       }
     };
     connectPresence();
@@ -316,11 +633,15 @@ export class OnlineMatchController {
   private connectWs(
     callbacks: OnlineLobbyCallbacks,
     onOpenSend: (ws: WebSocket) => void,
-    onFallbackLocal: () => void
+    onFallbackCloudOrLocal: () => void
   ): void {
     this.closeWsOnly();
-    if (typeof window === 'undefined' || typeof WebSocket === 'undefined') {
-      onFallbackLocal();
+    if (
+      this.localRelayAvailable === false ||
+      typeof window === 'undefined' ||
+      typeof WebSocket === 'undefined'
+    ) {
+      onFallbackCloudOrLocal();
       return;
     }
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -335,13 +656,15 @@ export class OnlineMatchController {
         if (!settled) {
           settled = true;
           this.wsReady = false;
-          onFallbackLocal();
+          this.localRelayAvailable = false;
+          onFallbackCloudOrLocal();
         }
-      }, 1400);
+      }, 1100);
 
       ws.addEventListener('open', () => {
         settled = true;
         window.clearTimeout(failTimer);
+        this.localRelayAvailable = true;
         this.wsReady = true;
         onOpenSend(ws);
       });
@@ -397,7 +720,8 @@ export class OnlineMatchController {
           settled = true;
           window.clearTimeout(failTimer);
           this.wsReady = false;
-          onFallbackLocal();
+          this.localRelayAvailable = false;
+          onFallbackCloudOrLocal();
         }
       });
 
@@ -405,7 +729,7 @@ export class OnlineMatchController {
         this.wsReady = false;
       });
     } catch {
-      onFallbackLocal();
+      onFallbackCloudOrLocal();
     }
   }
 
@@ -438,7 +762,17 @@ export class OnlineMatchController {
         ws.send(JSON.stringify({ type: 'create_room', code, playerName, arenaId, skinId }));
       },
       () => {
-        callbacks.onRoomCreated?.(code, 'local');
+        void (async () => {
+          const client = await this.ensureCloudClient();
+          if (client && this.hostedRoomInfo?.code === code) {
+            this.cloudRoomCode = code;
+            this.cloudRoomRole = 'host';
+            client.subscribe(`${MQTT_PREFIX}/r/${code}/to_host`);
+            callbacks.onRoomCreated?.(code, 'ws');
+          } else if (this.hostedRoomInfo?.code === code) {
+            callbacks.onRoomCreated?.(code, 'local');
+          }
+        })();
       }
     );
   }
@@ -468,46 +802,94 @@ export class OnlineMatchController {
       rounds: 3,
     };
 
-    const tryBcJoin = () => {
+    const tryCloudAndBcJoin = () => {
+      // 1. Try same-browser BroadcastChannel immediately
       const bc = this.ensureBroadcastChannel();
-      if (!bc) {
-        callbacks.onError?.(`Kod bilik "${code}" tidak dijumpai.`);
-        return;
-      }
-      const tempHandler = (ev: MessageEvent) => {
-        const m = ev.data as Record<string, unknown>;
-        if (m && m.type === 'bc_room_accepted' && m.code === code && m.targetId === this.clientId) {
+      if (bc) {
+        const tempHandler = (ev: MessageEvent) => {
+          const m = ev.data as Record<string, unknown>;
+          if (m && m.type === 'bc_room_accepted' && m.code === code && m.targetId === this.clientId) {
+            bc.removeEventListener('message', tempHandler);
+            window.clearTimeout(this.bcJoinTimeout);
+            window.clearTimeout(this.cloudJoinTimeout);
+            window.clearInterval(this.cloudJoinRetryTimer);
+            this.cloudJoinRetryTimer = 0;
+            this.cloudJoinPending = null;
+            this.clearCloudRoomSubscriptions(code);
+            this.roomCode = code;
+            const session: OnlineMatchSession = {
+              subMode: 'vs_friends',
+              isLiveRemote: true,
+              role: 'guest',
+              roomCode: code,
+              playerName,
+              playerSkinId: skinId,
+              opponentName: String(m.hostName ?? 'Kawan'),
+              opponentSkinId: String(m.hostSkinId ?? 'vintage_cola'),
+              arenaId: (m.arenaId as ArenaId) ?? fallbackArenaId,
+              rounds: 3,
+            };
+            this.activeSession = session;
+            callbacks.onMatched(session);
+          }
+        };
+        bc.addEventListener('message', tempHandler);
+        bc.postMessage({
+          senderId: this.clientId,
+          type: 'bc_join_room',
+          code,
+          playerName,
+          skinId,
+        });
+        this.bcJoinTimeout = window.setTimeout(() => {
           bc.removeEventListener('message', tempHandler);
-          window.clearTimeout(this.bcJoinTimeout);
-          this.roomCode = code;
-          const session: OnlineMatchSession = {
-            subMode: 'vs_friends',
-            isLiveRemote: true,
-            role: 'guest',
-            roomCode: code,
-            playerName,
-            playerSkinId: skinId,
-            opponentName: String(m.hostName ?? 'Kawan'),
-            opponentSkinId: String(m.hostSkinId ?? 'vintage_cola'),
-            arenaId: (m.arenaId as ArenaId) ?? fallbackArenaId,
-            rounds: 3,
-          };
-          this.activeSession = session;
-          callbacks.onMatched(session);
+        }, 4500);
+      }
+
+      // 2. Simultaneously join over Cloud WSS relay (cross-device on Vercel / HTTPS)
+      this.cloudJoinPending = { code, playerName, skinId, fallbackArenaId, callbacks };
+      void (async () => {
+        const client = await this.ensureCloudClient();
+        if (!this.cloudJoinPending || this.cloudJoinPending.code !== code) return;
+
+        if (!client) {
+          this.cloudJoinPending = null;
+          if (!bc) {
+            callbacks.onError?.(`Gagal menyambung ke pelayan dalam talian.`);
+          } else {
+            this.cloudJoinTimeout = window.setTimeout(() => {
+              callbacks.onError?.(`Kod bilik "${code}" tidak dijumpai atau sudah tamat tempoh.`);
+            }, 1600);
+          }
+          return;
         }
-      };
-      bc.addEventListener('message', tempHandler);
-      bc.postMessage({
-        senderId: this.clientId,
-        type: 'bc_join_room',
-        code,
-        playerName,
-        skinId,
-      });
-      this.bcJoinTimeout = window.setTimeout(() => {
-        bc.removeEventListener('message', tempHandler);
-        callbacks.onError?.(`Kod bilik "${code}" tidak dijumpai atau sudah tamat tempoh.`);
-      }, 1500);
+
+        client.subscribe(`${MQTT_PREFIX}/r/${code}/to_guest`);
+        const sendJoinReq = () => {
+          client.publish(
+            `${MQTT_PREFIX}/r/${code}/to_host`,
+            JSON.stringify({
+              kind: '_join_req',
+              senderId: this.clientId,
+              playerName,
+              skinId,
+            })
+          );
+        };
+        window.setTimeout(sendJoinReq, 60);
+        this.cloudJoinRetryTimer = window.setInterval(() => {
+          if (this.cloudJoinPending?.code === code) sendJoinReq();
+        }, 1100);
+
+        this.cloudJoinTimeout = window.setTimeout(() => {
+          if (this.cloudJoinPending?.code !== code) return;
+          this.cloudJoinPending = null;
+          window.clearInterval(this.cloudJoinRetryTimer);
+          this.cloudJoinRetryTimer = 0;
+          this.clearCloudRoomSubscriptions(code);
+          callbacks.onError?.(`Kod bilik "${code}" tidak dijumpai atau sudah tamat tempoh.`);
+        }, 4800);
+      })();
     };
 
     this.connectWs(
@@ -515,7 +897,7 @@ export class OnlineMatchController {
       (ws) => {
         ws.send(JSON.stringify({ type: 'join_room', code, playerName, skinId }));
       },
-      tryBcJoin
+      tryCloudAndBcJoin
     );
   }
 
@@ -547,14 +929,36 @@ export class OnlineMatchController {
       skinId,
     });
 
+    const startCloudQueue = () => {
+      void (async () => {
+        const client = await this.ensureCloudClient();
+        if (!client || !this.queued1v1Info) return;
+        client.subscribe(`${MQTT_PREFIX}/p/${this.clientId}`);
+        client.subscribe(`${MQTT_PREFIX}/q1v1`);
+        const sendSeek = () => {
+          if (!this.queued1v1Info) return;
+          client.publish(
+            `${MQTT_PREFIX}/q1v1`,
+            JSON.stringify({
+              kind: '_q_seek',
+              senderId: this.clientId,
+              playerName: this.queued1v1Info.playerName,
+              skinId: this.queued1v1Info.skinId,
+              arenaId: this.queued1v1Info.arenaId,
+            })
+          );
+        };
+        window.setTimeout(sendSeek, 50);
+        this.cloudSeekTimer = window.setInterval(sendSeek, 950);
+      })();
+    };
+
     this.connectWs(
       callbacks,
       (ws) => {
         ws.send(JSON.stringify({ type: 'queue_1v1', playerName, arenaId, skinId }));
       },
-      () => {
-        // Fallback relies on BroadcastChannel ping or simulated 1v1 challenger below
-      }
+      startCloudQueue
     );
 
     // If no live human joins within 3.2s, pair seamlessly with an Online Challenger so 1v1 is always playable
@@ -562,6 +966,9 @@ export class OnlineMatchController {
       if (!this.queued1v1Info) return;
       const info = this.queued1v1Info;
       this.queued1v1Info = null;
+      window.clearInterval(this.cloudSeekTimer);
+      this.cloudSeekTimer = 0;
+      this.cloudClient?.unsubscribe(`${MQTT_PREFIX}/q1v1`);
       this.closeWsOnly();
       const oppName =
         ONLINE_CHALLENGERS[Math.floor(Math.random() * ONLINE_CHALLENGERS.length)];
@@ -595,6 +1002,16 @@ export class OnlineMatchController {
           payload: packet,
         })
       );
+    } else if (this.cloudRoomCode && this.cloudRoomRole && this.cloudClient?.isConnected()) {
+      const lane = this.cloudRoomRole === 'host' ? 'to_guest' : 'to_host';
+      this.cloudClient.publish(
+        `${MQTT_PREFIX}/r/${this.cloudRoomCode}/${lane}`,
+        JSON.stringify({
+          kind: '_pkt',
+          senderId: this.clientId,
+          pkt: packet,
+        })
+      );
     } else if (this.bc) {
       this.bc.postMessage({
         senderId: this.clientId,
@@ -608,8 +1025,21 @@ export class OnlineMatchController {
   public cancelSearch(): void {
     window.clearTimeout(this.quickFallbackTimer);
     window.clearTimeout(this.bcJoinTimeout);
+    window.clearTimeout(this.cloudJoinTimeout);
+    window.clearInterval(this.cloudSeekTimer);
+    window.clearInterval(this.cloudJoinRetryTimer);
+    this.cloudSeekTimer = 0;
+    this.cloudJoinRetryTimer = 0;
+    if (this.hostedRoomInfo) {
+      this.clearCloudRoomSubscriptions(this.hostedRoomInfo.code);
+    }
+    if (this.cloudJoinPending) {
+      this.clearCloudRoomSubscriptions(this.cloudJoinPending.code);
+    }
+    this.cloudClient?.unsubscribe(`${MQTT_PREFIX}/q1v1`);
     this.hostedRoomInfo = null;
     this.queued1v1Info = null;
+    this.cloudJoinPending = null;
     if (this.ws && this.wsReady && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'leave_queue' }));
     }
@@ -621,6 +1051,9 @@ export class OnlineMatchController {
       this.sendPacket({ kind: 'opponent_left' });
     }
     this.cancelSearch();
+    this.clearCloudRoomSubscriptions(this.cloudRoomCode);
+    this.cloudRoomCode = null;
+    this.cloudRoomRole = null;
     this.roomCode = null;
     this.activeSession = null;
   }
@@ -628,6 +1061,13 @@ export class OnlineMatchController {
   public notifyAppClosing(): void {
     this.disconnectSession(true);
     this.bc?.postMessage({ senderId: this.clientId, type: 'bc_presence_bye' });
+    if (this.cloudClient?.isConnected()) {
+      this.cloudClient.publish(
+        `${MQTT_PREFIX}/presence`,
+        JSON.stringify({ cid: this.clientId, t: 'bye' })
+      );
+      this.cloudClient.dispose();
+    }
     window.clearTimeout(this.presenceReconnectTimer);
     window.clearInterval(this.presencePingTimer);
     if (this.presenceWs) {

@@ -5245,14 +5245,21 @@ body,
 /* =========================================================
    Online Lobby Modal (Borderless Game Vibe: Online 1v1 & VS Friends)
    ========================================================= */
+.modal-card-play.online-lobby-card .modal-body {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
 .online-lobby-body {
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 18px;
-  max-width: 820px;
+  max-width: 840px;
   width: 100%;
   margin: auto;
+  transform-origin: center center;
+  transform: scale(1.22);
 }
 
 .online-profile-bar {
@@ -6158,6 +6165,49 @@ body.is-touch-hud .pause-close-btn {
   right: max(36px, env(safe-area-inset-right));
   transform-origin: center center;
   transform: scale(calc(var(--hud-touch-scale, 1.45) * 0.85));
+}
+
+body.is-touch-hud #reward-continue-btn {
+  min-width: 310px !important;
+  padding: 20px 38px !important;
+  font-size: 1.32rem;
+  border-radius: 14px;
+}
+
+body.is-touch-hud .end-summary-wrap {
+  width: min(560px, 94%);
+}
+
+body.is-touch-hud .end-summary-wrap .end-actions {
+  gap: 14px;
+}
+
+body.is-touch-hud .end-summary-wrap .btn-end {
+  padding: 18px 24px;
+  font-size: 1.18rem;
+  border-radius: 15px;
+}
+
+body.is-touch-hud .end-summary-wrap .btn-end-primary {
+  padding: 20px 28px;
+  font-size: 1.28rem;
+}
+
+body.is-touch-hud .end-summary-wrap .end-primary-row .btn-end-home-icon {
+  flex: 0 0 76px;
+  width: 76px;
+  padding: 0;
+}
+
+body.is-touch-hud .end-summary-wrap .btn-end-home-icon svg {
+  width: 32px;
+  height: 32px;
+}
+
+body.is-touch-hud .end-summary-wrap .end-close-x {
+  width: 48px;
+  height: 48px;
+  font-size: 1.15rem;
 }
 
 /* =========================================================

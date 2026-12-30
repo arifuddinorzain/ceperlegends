@@ -142,7 +142,11 @@ export class UIManager {
 
     if (typeof fetch === 'function') {
       void fetch('/__ceper_visit', { method: 'POST' })
-        .then((res) => (res.ok ? res.json() : null))
+        .then((res) =>
+          res.ok && res.headers.get('content-type')?.includes('application/json')
+            ? res.json()
+            : null
+        )
         .then((data: { count?: number } | null) => {
           if (data && typeof data.count === 'number' && Number.isFinite(data.count) && data.count > 0) {
             this.siteVisitCount = Math.floor(data.count);
