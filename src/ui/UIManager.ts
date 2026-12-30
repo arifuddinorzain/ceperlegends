@@ -54,6 +54,7 @@ export class UIManager {
   private practicePosterCache = new Map<PracticeVariant, string>();
   private playPosterCache = new Map<'vs_komputer' | 'vs_tournament' | 'vs_online', string>();
   private opponentPortraitCache = new Map<number, string>();
+  private preloadedImages = new Map<string, HTMLImageElement>();
   private tournamentMapBgUrl: string | null = null;
   private collectionOpenToken = 0;
   private dailyModalShownOnBoot = false;
@@ -204,20 +205,48 @@ export class UIManager {
     });
   }
 
-  /**
-   * Fast startup warm-up for mobile: only prepares the currently equipped skin so boot is near-instant.
-   */
-  public preloadEssentialAssets(): void {
-    getCapTextures(getCapSkin(this.game.progress.selectedSkinId));
+  private preloadImageAsset(url: string): Promise<void> {
+    if (typeof Image === 'undefined') return Promise.resolve();
+    const existing = this.preloadedImages.get(url);
+    if (existing?.complete && existing.naturalWidth > 0) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      const img = new Image();
+      img.decoding = 'async';
+      this.preloadedImages.set(url, img);
+      const finish = () => {
+        if (typeof img.decode === 'function') {
+          void img.decode().catch(() => {}).finally(resolve);
+        } else {
+          resolve();
+        }
+      };
+      img.addEventListener('load', finish, { once: true });
+      img.addEventListener('error', () => resolve(), { once: true });
+      img.src = url;
+    });
   }
 
   /**
-   * Gradually warms menu thumbnails & previews during idle menu frames without stalling gameplay.
+   * Fast startup warm-up for mobile: warms equipped skin and fires non-blocking preloads
+   * for core character/matchmaking artwork so Play Mode, Online & VS screens open smoothly.
+   */
+  public preloadEssentialAssets(): void {
+    getCapTextures(getCapSkin(this.game.progress.selectedSkinId));
+    void this.preloadImageAsset('/assets/player-avatar.png?v=4');
+    void this.preloadImageAsset('/assets/modes/bot-character.png');
+    void this.preloadImageAsset('/assets/modes/online-character.png');
+  }
+
+  /**
+   * Gradually preloads and decodes all UI images, collection thumbnails, arena previews,
+   * and practice posters during idle menu frames without stalling boot or active gameplay.
    */
   public async preloadAssetsInBackground(canProceed: () => boolean): Promise<void> {
-    const waitIdleTurn = () =>
+    const waitIdleTurn = (delayMs = 55) =>
       new Promise<void>((resolve) => {
-        window.setTimeout(() => resolve(), 65);
+        window.setTimeout(() => resolve(), delayMs);
       });
 
     const waitWhileBusy = async () => {
@@ -226,17 +255,25 @@ export class UIManager {
       }
     };
 
-    const allCapSkins = Array.from(
-      new Map(
-        CAP_SKINS.flatMap((skin) => getCollectionSetSkins(skin.id)).map((s) => [s.id, s])
-      ).values()
-    );
-    for (let i = 0; i < allCapSkins.length; i += 2) {
+    // 1. Prioritize actual UI artwork images (VS screen, Play Modes, Map, Notes, Opponents)
+    const priorityImages = [
+      '/assets/player-avatar.png?v=4',
+      '/assets/modes/online-character.png',
+      '/assets/modes/bot-character.png',
+      '/assets/parchment-note.png',
+      this.renderTournamentMapArtwork(),
+      ...TOURNAMENT_STAGES.map((st) => this.renderOpponentPortrait(st.stage)),
+    ];
+    for (const url of priorityImages) {
       await waitWhileBusy();
-      getCapThumbnailUrl(allCapSkins[i]);
-      if (i + 1 < allCapSkins.length) {
-        getCapThumbnailUrl(allCapSkins[i + 1]);
-      }
+      await this.preloadImageAsset(url);
+      await waitIdleTurn(35);
+    }
+
+    // 2. Warm play-mode, arena, and practice posters
+    for (const playId of ['vs_komputer', 'vs_tournament', 'vs_online'] as const) {
+      await waitWhileBusy();
+      this.renderPlayModePoster(playId);
       await waitIdleTurn();
     }
 
@@ -252,10 +289,19 @@ export class UIManager {
       await waitIdleTurn();
     }
 
-    for (const playId of ['vs_komputer', 'vs_tournament', 'vs_online'] as const) {
+    // 3. Warm remaining collection 5-cap thumbnails
+    const allCapSkins = Array.from(
+      new Map(
+        CAP_SKINS.flatMap((skin) => getCollectionSetSkins(skin.id)).map((s) => [s.id, s])
+      ).values()
+    );
+    for (let i = 0; i < allCapSkins.length; i += 2) {
       await waitWhileBusy();
-      this.renderPlayModePoster(playId);
-      await waitIdleTurn();
+      getCapThumbnailUrl(allCapSkins[i]);
+      if (i + 1 < allCapSkins.length) {
+        getCapThumbnailUrl(allCapSkins[i + 1]);
+      }
+      await waitIdleTurn(65);
     }
   }
 
@@ -314,28 +360,24 @@ export class UIManager {
       await yieldFrame();
     }
 
-    for (const charUrl of [
-      '/assets/modes/bot-character.png',
-      '/assets/modes/online-character.png',
-      '/assets/player-avatar.png?v=4',
-    ]) {
-      const charImg = new Image();
-      charImg.src = charUrl;
-    }
+    await Promise.all([
+      this.preloadImageAsset('/assets/modes/bot-character.png'),
+      this.preloadImageAsset('/assets/modes/online-character.png'),
+      this.preloadImageAsset('/assets/player-avatar.png?v=4'),
+      this.preloadImageAsset('/assets/parchment-note.png'),
+    ]);
 
     await preloadOnlineGraffitiArtwork();
 
     const mapUrl = this.renderTournamentMapArtwork();
-    const mapImg = new Image();
-    mapImg.src = mapUrl;
+    await this.preloadImageAsset(mapUrl);
     completed++;
     onProgress?.(completed, total);
     await yieldFrame();
 
     for (const st of TOURNAMENT_STAGES) {
       const url = this.renderOpponentPortrait(st.stage);
-      const img = new Image();
-      img.src = url;
+      await this.preloadImageAsset(url);
       completed++;
       onProgress?.(completed, total);
       await yieldFrame();

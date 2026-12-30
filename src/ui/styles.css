@@ -4359,8 +4359,8 @@ body,
 
 .tourn-vs-aura {
   position: absolute;
-  width: min(44%, 440px);
-  height: min(44%, 440px);
+  width: min(calc(44 * var(--ui-vw)), 440px);
+  height: min(calc(44 * var(--ui-vw)), 440px);
   border-radius: 50%;
   pointer-events: none;
   filter: blur(42px);
@@ -4408,7 +4408,7 @@ body,
 
 .tourn-vs-player-stage {
   position: relative;
-  height: clamp(200px, 44%, 380px);
+  height: clamp(210px, calc(45 * var(--ui-vh)), 390px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -4417,7 +4417,7 @@ body,
 .tourn-vs-player-img {
   height: 100%;
   width: auto;
-  max-width: 44%;
+  max-width: calc(44 * var(--ui-vw));
   object-fit: contain;
   filter: drop-shadow(8px 14px 28px rgba(0, 0, 0, 0.82)) drop-shadow(0 0 22px rgba(34, 211, 238, 0.35));
 }
@@ -4479,7 +4479,7 @@ body,
 
 .tourn-vs-opp-stage {
   position: relative;
-  height: clamp(200px, 44%, 380px);
+  height: clamp(210px, calc(45 * var(--ui-vh)), 390px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -4488,7 +4488,7 @@ body,
 .tourn-vs-opp-img {
   height: 100%;
   width: auto;
-  max-width: 44%;
+  max-width: calc(44 * var(--ui-vw));
   object-fit: contain;
   filter: drop-shadow(-8px 14px 28px rgba(0, 0, 0, 0.82)) drop-shadow(0 0 22px rgba(251, 146, 60, 0.35));
 }
