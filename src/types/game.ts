@@ -127,6 +127,12 @@ export type OnlineGamePacket =
   | { kind: 'rematch_accept'; arenaId?: ArenaId }
   | { kind: 'rematch_decline' }
   | { kind: 'chat_sticker'; stickerId: OnlineStickerId; senderName: string }
+  | {
+      kind: 'match_end';
+      hostScore: number;
+      guestScore: number;
+      hostMenimpangCount: number;
+    }
   | { kind: 'opponent_left' };
 
 export type PracticeVariant = 'biasa' | 'jamban' | 'dekat' | 'jauh' | 'menimbang';

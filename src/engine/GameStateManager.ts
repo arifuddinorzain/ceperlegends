@@ -528,7 +528,7 @@ export class GameStateManager {
       return;
     }
     if (this.state === 'GAME_OVER') {
-      if (pkt.kind !== 'opponent_left') {
+      if (pkt.kind !== 'opponent_left' && pkt.kind !== 'match_end') {
         this.pendingOnlinePackets.push(pkt);
       }
       return;
@@ -542,6 +542,10 @@ export class GameStateManager {
     }
 
     if (pkt.kind === 'round_scatter') {
+      if (pkt.round >= 1) {
+        this.scoring.round = pkt.round;
+        this.scoring.difficultyLevel = pkt.round;
+      }
       this.roundActiveSkinId = pkt.skinId || this.roundActiveSkinId;
       this.ceperCtrl.clearAll();
       this.isPlayerTurn = this.onlineSession.role === pkt.activeTurnRole;
@@ -560,6 +564,10 @@ export class GameStateManager {
     }
 
     if (pkt.kind === 'round_init') {
+      if (pkt.round >= 1) {
+        this.scoring.round = pkt.round;
+        this.scoring.difficultyLevel = pkt.round;
+      }
       if (this.targetMgr.allFiveCaps.length !== 5 || (pkt.skinId && this.roundActiveSkinId !== pkt.skinId)) {
         this.roundActiveSkinId = pkt.skinId || this.roundActiveSkinId;
         this.ceperCtrl.clearAll();
@@ -730,6 +738,22 @@ export class GameStateManager {
       } else {
         this.applyRemoteMenimbangResult(pkt);
       }
+      return;
+    }
+
+    if (pkt.kind === 'match_end') {
+      this.replayActive = false;
+      this.replayOnComplete = null;
+      this.ceperCtrl.setGuidesVisible(true);
+      this.menimbangCtrl.reset();
+      this.handCtrl.clearHand();
+      this.waitingRemoteScatter = false;
+      this.waitingRemoteTurnResult = false;
+      this.pendingRemoteTurnResult = null;
+      this.waitingRemoteMenimbangResult = false;
+      this.pendingRemoteMenimbangResult = null;
+      this.applySyncedScores(pkt.hostScore, pkt.guestScore);
+      this.finishMatchEnd(true);
       return;
     }
 
@@ -2256,8 +2280,13 @@ export class GameStateManager {
         this.physics.timeScale = Math.min(1.0, this.physics.timeScale + dt * 0.9);
       }
 
-      // Live Menimpang physical evaluation! (Cancelled if Garip occurred)
-      if (this.inMenimpangPhase && this.targetMgr.menimpangTarget && !this.isGarip) {
+      // Live Menimpang physical evaluation on active shooter only (waiting peer receives authoritative turn_result)
+      if (
+        this.inMenimpangPhase &&
+        this.targetMgr.menimpangTarget &&
+        !this.isGarip &&
+        !this.isWaitingRemoteOpponent()
+      ) {
         const shooter = this.getActiveShooterCap();
         if (shooter) {
           this.lastMenimpangEval = this.menimpangDetector.evaluate(
@@ -2893,107 +2922,7 @@ export class GameStateManager {
             ? this.onlineSession.rounds
             : 3;
     if (this.scoring.round >= maxRounds) {
-      const isCompetitive =
-        this.mode === 'vs_komputer' || this.mode === 'vs_tournament' || this.mode === 'vs_online';
-      const won = isCompetitive ? this.scoring.score >= this.scoring.aiScore : true;
-
-      let starsEarned: number | undefined;
-      let nextStageUnlocked: boolean | undefined;
-      const baseCoins = Math.max(8, Math.round(this.scoring.score / 15));
-      const effectiveTournamentReward: RewardType | null = stageCfg
-        ? getEffectiveTournamentRewardType(stageCfg, this.progress)
-        : null;
-
-      if (stageCfg) {
-        starsEarned = calculateTournamentStars(
-          won,
-          this.scoring.score,
-          this.scoring.aiScore,
-          this.scoring.menimpangSuccessCount
-        );
-        if (won) {
-          nextStageUnlocked = applyTournamentResult(
-            this.progress,
-            stageCfg.stage,
-            starsEarned
-          );
-        }
-      }
-
-      const coinsBefore = this.progress.coins;
-      let rewardType: RewardType = 'coins';
-      let secretOutcome: 'coins' | 'skin' | undefined;
-      let unlockedSkin = undefined;
-      let coinsEarned = won ? baseCoins : 5;
-
-      if (won && isCompetitive) {
-        const bonusBase = stageCfg ? stageCfg.rewardCoins : this.mode === 'vs_online' ? 22 : 15;
-        const totalBaseCoins = baseCoins + bonusBase;
-        const preferredType: RewardType = effectiveTournamentReward
-          ? effectiveTournamentReward
-          : this.mode === 'vs_online'
-            ? 'coins'
-            : (() => {
-                const r = Math.random();
-                return r < 0.45 ? 'coins' : r < 0.8 ? 'secret' : 'skin';
-              })();
-        const rolled = resolveWinReward(
-          this.progress,
-          preferredType,
-          totalBaseCoins,
-          Math.random,
-          stageCfg ? getTournamentStageRewardOptions(stageCfg) : undefined
-        );
-        rewardType = rolled.rewardType;
-        secretOutcome = rolled.secretOutcome;
-        coinsEarned = rolled.coinsEarned;
-        unlockedSkin = rolled.unlockedSkin;
-      }
-
-      this.progress.coins += coinsEarned;
-      if (won) this.progress.wins++;
-      if (this.scoring.score > this.progress.bestScore) {
-        this.progress.bestScore = this.scoring.score;
-      }
-      this.saveProgress();
-
-      this.state = 'GAME_OVER';
-      this.emitHud();
-      this.onMatchEnd({
-        won,
-        title:
-          stageCfg
-            ? won
-              ? `Tahap ${stageCfg.stage} Berjaya!`
-              : `Terkandas di Tahap ${stageCfg.stage}`
-            : this.mode === 'vs_online'
-              ? won
-                ? 'Menang!'
-                : 'Kalah!'
-              : this.mode === 'vs_komputer'
-                ? won
-                  ? 'Tahniah!'
-                  : 'Bot Mendahului'
-                : 'Pusingan Latihan Tamat!',
-        subtitle: stageCfg
-          ? `${stageCfg.name} • Lawan: ${stageCfg.opponentName}`
-          : this.mode === 'vs_online'
-            ? `${this.onlineSession?.subMode === 'vs_friends' ? 'VS Friends' : 'Online 1v1'} • Menimpang Berjaya: ${this.scoring.menimpangSuccessCount} kali`
-            : `Menimpang Berjaya: ${this.scoring.menimpangSuccessCount} kali`,
-        rewardType,
-        secretOutcome,
-        coinsBefore,
-        coinsEarned,
-        unlockedSkin,
-        score: this.scoring.score,
-        aiScore: this.scoring.aiScore,
-        menimpangCount: this.scoring.menimpangSuccessCount,
-        tournamentStage: stageCfg?.stage,
-        onlineSubMode: this.onlineSession?.subMode,
-        opponentName: stageCfg?.opponentName,
-        starsEarned,
-        nextStageUnlocked,
-      });
+      this.finishMatchEnd(false);
       return;
     }
 
@@ -3006,6 +2935,124 @@ export class GameStateManager {
       : `PUSINGAN ${this.scoring.round} — Tahap Kesukaran Meningkat!`;
     this.setBanner(stageBanner, 2.2);
     this.emitHud();
+  }
+
+  private finishMatchEnd(fromRemoteMatchEnd = false): void {
+    if (this.state === 'GAME_OVER') return;
+    this.menimbangCtrl.reset();
+    const stageCfg =
+      this.mode === 'vs_tournament' ? getTournamentStage(this.activeTournamentStage) : null;
+    const isCompetitive =
+      this.mode === 'vs_komputer' || this.mode === 'vs_tournament' || this.mode === 'vs_online';
+    const won = isCompetitive ? this.scoring.score >= this.scoring.aiScore : true;
+
+    if (!fromRemoteMatchEnd && this.mode === 'vs_online' && this.isLiveRemoteOnline()) {
+      const { hostScore, guestScore } = this.getScoresForSync();
+      this.sendOnline({
+        kind: 'match_end',
+        hostScore,
+        guestScore,
+        hostMenimpangCount: this.scoring.menimpangSuccessCount,
+      });
+    }
+
+    let starsEarned: number | undefined;
+    let nextStageUnlocked: boolean | undefined;
+    const baseCoins = Math.max(8, Math.round(this.scoring.score / 15));
+    const effectiveTournamentReward: RewardType | null = stageCfg
+      ? getEffectiveTournamentRewardType(stageCfg, this.progress)
+      : null;
+
+    if (stageCfg) {
+      starsEarned = calculateTournamentStars(
+        won,
+        this.scoring.score,
+        this.scoring.aiScore,
+        this.scoring.menimpangSuccessCount
+      );
+      if (won) {
+        nextStageUnlocked = applyTournamentResult(
+          this.progress,
+          stageCfg.stage,
+          starsEarned
+        );
+      }
+    }
+
+    const coinsBefore = this.progress.coins;
+    let rewardType: RewardType = 'coins';
+    let secretOutcome: 'coins' | 'skin' | undefined;
+    let unlockedSkin = undefined;
+    let coinsEarned = won ? baseCoins : 5;
+
+    if (won && isCompetitive) {
+      const bonusBase = stageCfg ? stageCfg.rewardCoins : this.mode === 'vs_online' ? 22 : 15;
+      const totalBaseCoins = baseCoins + bonusBase;
+      const preferredType: RewardType = effectiveTournamentReward
+        ? effectiveTournamentReward
+        : this.mode === 'vs_online'
+          ? 'coins'
+          : (() => {
+              const r = Math.random();
+              return r < 0.45 ? 'coins' : r < 0.8 ? 'secret' : 'skin';
+            })();
+      const rolled = resolveWinReward(
+        this.progress,
+        preferredType,
+        totalBaseCoins,
+        Math.random,
+        stageCfg ? getTournamentStageRewardOptions(stageCfg) : undefined
+      );
+      rewardType = rolled.rewardType;
+      secretOutcome = rolled.secretOutcome;
+      coinsEarned = rolled.coinsEarned;
+      unlockedSkin = rolled.unlockedSkin;
+    }
+
+    this.progress.coins += coinsEarned;
+    if (won) this.progress.wins++;
+    if (this.scoring.score > this.progress.bestScore) {
+      this.progress.bestScore = this.scoring.score;
+    }
+    this.saveProgress();
+
+    this.state = 'GAME_OVER';
+    this.emitHud();
+    this.onMatchEnd({
+      won,
+      title:
+        stageCfg
+          ? won
+            ? `Tahap ${stageCfg.stage} Berjaya!`
+            : `Terkandas di Tahap ${stageCfg.stage}`
+          : this.mode === 'vs_online'
+            ? won
+              ? 'Menang!'
+              : 'Kalah!'
+            : this.mode === 'vs_komputer'
+              ? won
+                ? 'Tahniah!'
+                : 'Bot Mendahului'
+              : 'Pusingan Latihan Tamat!',
+      subtitle: stageCfg
+        ? `${stageCfg.name} • Lawan: ${stageCfg.opponentName}`
+        : this.mode === 'vs_online'
+          ? `${this.onlineSession?.subMode === 'vs_friends' ? 'VS Friends' : 'Online 1v1'} • Menimpang Berjaya: ${this.scoring.menimpangSuccessCount} kali`
+          : `Menimpang Berjaya: ${this.scoring.menimpangSuccessCount} kali`,
+      rewardType,
+      secretOutcome,
+      coinsBefore,
+      coinsEarned,
+      unlockedSkin,
+      score: this.scoring.score,
+      aiScore: this.scoring.aiScore,
+      menimpangCount: this.scoring.menimpangSuccessCount,
+      tournamentStage: stageCfg?.stage,
+      onlineSubMode: this.onlineSession?.subMode,
+      opponentName: stageCfg?.opponentName,
+      starsEarned,
+      nextStageUnlocked,
+    });
   }
 
   private recordReplayFrame(time: number): void {
