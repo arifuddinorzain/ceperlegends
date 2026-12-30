@@ -57,6 +57,7 @@ import {
   normalizeRoomCode,
 } from '../engine/OnlineMatchController';
 import {
+  computeUiScale,
   mapClientDeltaToViewport,
   mapClientPointToHost,
   mapClientPointToViewportNdc,
@@ -2102,7 +2103,10 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
     expect(mapClientPointToViewportNdc(0, 844, mockDom, true, 390, 844)).toEqual({ x: 1, y: -1 });
     // Pulling backwards along landscape +Y corresponds to moving left (-X) in physical portrait
     expect(mapClientDeltaToViewport(-20, 0, true)).toEqual({ dx: 0, dy: 20 });
-    expect(mapClientPointToHost(100, 300, true, 390)).toEqual({ x: 300, y: 290 });
+    expect(mapClientPointToHost(100, 300, true, 390, 1)).toEqual({ x: 300, y: 290 });
+    expect(mapClientPointToHost(100, 300, true, 390, 0.5)).toEqual({ x: 600, y: 580 });
+    expect(computeUiScale(1920, 1080)).toBe(1);
+    expect(computeUiScale(844, 390)).toBeCloseTo(390 / 740, 4);
   });
 
   it('redeems each of the 3 promo codes once only and rejects reuse or invalid codes', () => {

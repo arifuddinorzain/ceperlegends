@@ -21,6 +21,7 @@ import {
 import { UIManager } from './ui/UIManager';
 import { getArena } from './data/environments';
 import {
+  applyUiRootScale,
   getEffectiveViewportSize,
   isMobileDevice,
   requestMobileLandscapeLock,
@@ -44,6 +45,7 @@ async function bootstrap(): Promise<void> {
   const isMobile = isMobileDevice();
   updateAutoLandscapeClass();
   const initialView = getEffectiveViewportSize();
+  applyUiRootScale(uiRoot, initialView.width, initialView.height);
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -152,6 +154,7 @@ async function bootstrap(): Promise<void> {
   const syncViewport = () => {
     updateAutoLandscapeClass();
     const view = getEffectiveViewportSize();
+    applyUiRootScale(uiRoot, view.width, view.height);
     renderer.setSize(view.width, view.height);
     cameraCtrl.setAspect(view.width / view.height);
   };

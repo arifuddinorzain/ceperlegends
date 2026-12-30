@@ -96,16 +96,73 @@ export function mapClientDeltaToViewport(
   return autoRotated ? { dx: dy, dy: -dx } : { dx, dy };
 }
 
+let activeUiScale = 1;
+
 /**
- * Converts physical viewport `(clientX, clientY)` into `#app`-local coordinates for FX overlays.
+ * Computes uniform UI scale so Mobile & Tablet render the exact Desktop UI layout proportionally.
+ */
+export function computeUiScale(
+  viewW: number,
+  viewH: number,
+  targetW = 1160,
+  targetH = 740
+): number {
+  return Math.min(1, Math.max(0.25, Math.min(viewW / targetW, viewH / targetH)));
+}
+
+/**
+ * Returns the active uniform scale applied to `#ui-root`.
+ */
+export function getUiScale(): number {
+  return activeUiScale;
+}
+
+/**
+ * Scales `#ui-root` proportionally on smaller mobile/tablet viewports so the full Desktop layout
+ * renders identically across Desktop, Tablet, and Mobile without reflowing or hiding UI elements.
+ */
+export function applyUiRootScale(
+  uiRoot: HTMLElement | null,
+  viewW: number,
+  viewH: number
+): number {
+  const scale = computeUiScale(viewW, viewH);
+  activeUiScale = scale;
+  if (!uiRoot) return scale;
+
+  if (scale < 0.999) {
+    const virtualW = viewW / scale;
+    const virtualH = viewH / scale;
+    uiRoot.style.width = `${virtualW.toFixed(2)}px`;
+    uiRoot.style.height = `${virtualH.toFixed(2)}px`;
+    uiRoot.style.transformOrigin = 'top left';
+    uiRoot.style.transform = `scale(${scale.toFixed(5)})`;
+    uiRoot.style.setProperty('--ui-vw', `${(virtualW / 100).toFixed(3)}px`);
+    uiRoot.style.setProperty('--ui-vh', `${(virtualH / 100).toFixed(3)}px`);
+  } else {
+    uiRoot.style.width = '';
+    uiRoot.style.height = '';
+    uiRoot.style.transformOrigin = '';
+    uiRoot.style.transform = '';
+    uiRoot.style.removeProperty('--ui-vw');
+    uiRoot.style.removeProperty('--ui-vh');
+  }
+  return scale;
+}
+
+/**
+ * Converts physical viewport `(clientX, clientY)` into `#ui-root`-local coordinates for FX overlays.
  */
 export function mapClientPointToHost(
   clientX: number,
   clientY: number,
   autoRotated = isAutoLandscapeActive(),
-  viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280
+  viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280,
+  uiScale = activeUiScale
 ): { x: number; y: number } {
-  return autoRotated ? { x: clientY, y: viewportW - clientX } : { x: clientX, y: clientY };
+  const base = autoRotated ? { x: clientY, y: viewportW - clientX } : { x: clientX, y: clientY };
+  const s = Math.max(0.1, uiScale);
+  return { x: base.x / s, y: base.y / s };
 }
 
 /**

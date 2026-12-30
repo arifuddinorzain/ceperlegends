@@ -3230,7 +3230,7 @@ export class UIManager {
     const walletValEl = walletEl.querySelector('#end-coin-val, .coin-wallet-val');
     if (addedCoins <= 0) return;
 
-    const fxHost = (this.root.closest('#app') as HTMLElement) || document.body;
+    const fxHost = this.root;
     const srcRect = sourceEl.getBoundingClientRect();
     const dstRect = walletEl.getBoundingClientRect();
     const { x: sx, y: sy } = mapClientPointToHost(
@@ -3338,7 +3338,7 @@ export class UIManager {
   }
 
   private spawnTapSparks(originEl: HTMLElement): void {
-    const fxHost = (this.root.closest('#app') as HTMLElement) || document.body;
+    const fxHost = this.root;
     const rect = originEl.getBoundingClientRect();
     const { x: cx, y: cy } = mapClientPointToHost(
       rect.left + rect.width * 0.5,
@@ -4175,7 +4175,7 @@ export class UIManager {
       </div>
     `;
 
-    const fxHost = (this.root.closest('#app') as HTMLElement) || document.body;
+    const fxHost = this.root;
     fxHost.appendChild(overlay);
 
     const walletEl = overlay.querySelector('#reward-coin-wallet') as HTMLElement;
