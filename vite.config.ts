@@ -395,7 +395,15 @@ export default defineConfig({
   plugins: [ceperOnlineRelayPlugin()],
   build: {
     target: 'es2022',
-    sourcemap: true,
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'vendor-three';
+          if (id.includes('node_modules/@dimforge/rapier3d-compat')) return 'vendor-rapier';
+        },
+      },
+    },
   },
   optimizeDeps: {
     exclude: ['@dimforge/rapier3d-compat'],

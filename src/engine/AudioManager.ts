@@ -1,4 +1,5 @@
 import { AcousticSurface } from '../types/game';
+import { isMobileDevice } from '../utils/device';
 
 export const BGM_TRACK_URL = './audio/war-anthem.mp3';
 export const GARIP_VOICE_URL = './audio/garip.mp3';
@@ -73,7 +74,7 @@ export class AudioManager {
     if (this.bgmAudio || typeof Audio === 'undefined' || !this.ctx || !this.musicGain) return;
     const el = new Audio(BGM_TRACK_URL);
     el.loop = true;
-    el.preload = 'auto';
+    el.preload = isMobileDevice() ? 'metadata' : 'auto';
     this.bgmAudio = el;
 
     try {

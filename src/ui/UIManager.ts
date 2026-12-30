@@ -303,19 +303,19 @@ export class UIManager {
       }
     };
 
-    // 1. Prioritize actual UI artwork images (VS screen, Play Modes, Map, Notes, Opponents)
+    // 1. Prioritize lightweight UI artwork first, deferring the 1.1 MB tournament map last
     const priorityImages = [
       '/assets/player-avatar.png?v=4',
       '/assets/modes/online-character.png',
       '/assets/modes/bot-character.png',
       '/assets/parchment-note.png',
-      this.renderTournamentMapArtwork(),
       ...TOURNAMENT_STAGES.map((st) => this.renderOpponentPortrait(st.stage)),
+      this.renderTournamentMapArtwork(),
     ];
     for (const url of priorityImages) {
       await waitWhileBusy();
       await this.preloadImageAsset(url);
-      await waitIdleTurn(35);
+      await waitIdleTurn(80);
     }
 
     // 2. Warm play-mode, arena, and practice posters

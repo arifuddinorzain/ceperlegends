@@ -1,6 +1,15 @@
-import RAPIER from '@dimforge/rapier3d-compat';
+import type RapierNS from '@dimforge/rapier3d-compat';
 import { SurfacePhysicsConfig } from '../types/game';
 import { CAP_HEIGHT, CAP_RADIUS } from './BottleCapGeometry';
+
+let rapierModule: typeof RapierNS | null = null;
+
+export function getRapier(): typeof RapierNS {
+  if (!rapierModule) {
+    throw new Error('Rapier physics not initialized yet — call physics.init() first.');
+  }
+  return rapierModule;
+}
 
 export interface ColliderMetadata {
   kind: 'ground' | 'cap' | 'obstacle' | 'hand';
@@ -15,12 +24,12 @@ export interface CollisionEventInfo {
 }
 
 export class CeperPhysics {
-  public world!: RAPIER.World;
-  private eventQueue!: RAPIER.EventQueue;
-  private groundBody!: RAPIER.RigidBody;
-  private groundCollider!: RAPIER.Collider;
+  public world!: RapierNS.World;
+  private eventQueue!: RapierNS.EventQueue;
+  private groundBody!: RapierNS.RigidBody;
+  private groundCollider!: RapierNS.Collider;
   private colliderMap = new Map<number, ColliderMetadata>();
-  private capBodies = new Map<number, RAPIER.RigidBody>();
+  private capBodies = new Map<number, RapierNS.RigidBody>();
   private accumulator = 0;
   private readonly fixedDt = 1 / 120;
   public timeScale = 1.0;
@@ -32,6 +41,11 @@ export class CeperPhysics {
     playBoundaryRadius: number | null = null
   ): Promise<void> {
     this.maxPlayRadius = playBoundaryRadius;
+    if (!rapierModule) {
+      const mod = await import('@dimforge/rapier3d-compat');
+      rapierModule = (mod.default ?? mod) as typeof RapierNS;
+    }
+    const RAPIER = rapierModule;
     if (!this.initialized) {
       await RAPIER.init();
       this.initialized = true;
@@ -72,7 +86,7 @@ export class CeperPhysics {
     this.groundCollider.setRestitution(surface.restitution);
   }
 
-  public registerCapCollider(handle: number, capId: string, body?: RAPIER.RigidBody): void {
+  public registerCapCollider(handle: number, capId: string, body?: RapierNS.RigidBody): void {
     this.colliderMap.set(handle, { kind: 'cap', id: capId });
     if (body) {
       this.capBodies.set(handle, body);
@@ -92,7 +106,7 @@ export class CeperPhysics {
    * Checks genuine Rapier narrow-phase contact pair between two colliders
    * (used by MenimpangDetector to confirm physical stacking support).
    */
-  public hasActiveContact(colA: RAPIER.Collider, colB: RAPIER.Collider): boolean {
+  public hasActiveContact(colA: RapierNS.Collider, colB: RapierNS.Collider): boolean {
     if (!this.world) return false;
     let touching = false;
     this.world.contactPair(colA, colB, (manifold) => {

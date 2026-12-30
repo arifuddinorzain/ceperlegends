@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import RAPIER from '@dimforge/rapier3d-compat';
+import type RAPIER from '@dimforge/rapier3d-compat';
 import { CapRole, CapSkinDefinition, FlickParameters, SurfacePhysicsConfig } from '../types/game';
 import { CAP_HEIGHT, CAP_RADIUS, createBottleCapGeometry } from './BottleCapGeometry';
 import { getCapTextures } from './ProceduralTextures';
-import { CeperPhysics } from './CeperPhysics';
+import { CeperPhysics, getRapier } from './CeperPhysics';
 import { createDarkFlameAura, DarkFlameAura } from './DarkFlameEffect';
 
 export interface CeperCap {
@@ -177,6 +177,7 @@ export class CeperController {
     group.position.set(...options.position);
     this.scene.add(group);
 
+    const RAPIER = getRapier();
     const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(...options.position)
       .setLinearDamping(options.surface.linearDamping)

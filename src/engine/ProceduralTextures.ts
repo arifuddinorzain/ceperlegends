@@ -224,7 +224,7 @@ export function getCapTextures(skin: CapSkinDefinition): CapTextureSet {
   if (cached) return cached;
 
   const mobile = isMobileDevice();
-  const canvasSize = mobile ? 256 : 512;
+  const canvasSize = mobile ? 192 : 512;
   const texScale = canvasSize / 512;
   const size = 512;
   const rng = createSeededRng(hashString(skin.id) + 1337);
@@ -699,7 +699,7 @@ export function getGroundTextures(envId: ArenaId): GroundTextureSet {
   if (cached) return cached;
 
   const mobile = isMobileDevice();
-  const canvasSize = mobile ? 256 : 512;
+  const canvasSize = mobile ? 192 : 512;
   const texScale = canvasSize / 512;
   const size = 512;
   const rng = createSeededRng(hashString(envId) + 9001);

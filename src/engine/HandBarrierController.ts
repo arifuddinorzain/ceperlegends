@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import RAPIER from '@dimforge/rapier3d-compat';
+import type RAPIER from '@dimforge/rapier3d-compat';
 import { CAP_RADIUS } from './BottleCapGeometry';
 import { CeperCap } from './CeperController';
-import { CeperPhysics } from './CeperPhysics';
+import { CeperPhysics, getRapier } from './CeperPhysics';
 
 export interface HandWallBox {
   centerX: number;
@@ -673,6 +673,7 @@ export class HandBarrierController {
     this.setMeshMaterial(null);
 
     // Build Rapier fixed rigid body and collider(s)
+    const RAPIER = getRapier();
     const halfY = Math.sin(rotY * 0.5);
     const w = Math.cos(rotY * 0.5);
     const bodyDesc = RAPIER.RigidBodyDesc.fixed()

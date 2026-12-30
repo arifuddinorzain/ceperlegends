@@ -13,11 +13,6 @@ import { ParticleSystem } from './engine/ParticleSystem';
 import { HandBarrierController } from './engine/HandBarrierController';
 import { MenimbangController } from './engine/MenimbangController';
 import { GameStateManager } from './engine/GameStateManager';
-import {
-  captureArenaPosters,
-  capturePlayModePosters,
-  capturePracticePosters,
-} from './engine/PlayModeSnapshot';
 import { UIManager } from './ui/UIManager';
 import { getArena } from './data/environments';
 import {
@@ -40,7 +35,7 @@ async function bootstrap(): Promise<void> {
     if (bootStatus) bootStatus.textContent = text;
   };
 
-  setBootProgress(15, 'Memulakan enjin fizik 3D...');
+  setBootProgress(20, 'Memuatkan enjin fizik 3D...');
 
   const isMobile = isMobileDevice();
   updateAutoLandscapeClass();
@@ -66,9 +61,24 @@ async function bootstrap(): Promise<void> {
   const initialArena = getArena('kampung');
   const cameraCtrl = new CameraController(initialView.width / initialView.height);
   const physics = new CeperPhysics();
+
+  // Warm core avatar images while Rapier WASM chunk downloads & compiles
+  if (typeof Image !== 'undefined') {
+    for (const url of [
+      '/assets/player-avatar.png?v=4',
+      '/assets/modes/bot-character.png',
+      '/assets/modes/online-character.png',
+    ]) {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = url;
+    }
+  }
+
+  setBootProgress(38, 'Menyediakan enjin fizik 3D...');
   await physics.init(initialArena.surface, initialArena.arenaRadius + 1.0);
 
-  setBootProgress(45, 'Menyediakan gelanggang kampung...');
+  setBootProgress(62, 'Menyediakan gelanggang kampung...');
 
   const audio = new AudioManager();
   const particles = new ParticleSystem(scene);
@@ -110,6 +120,8 @@ async function bootstrap(): Promise<void> {
   uiMgr = new UIManager(uiRoot, gameMgr, cameraCtrl, audio);
   if (!isMobile) {
     try {
+      const { captureArenaPosters, capturePlayModePosters, capturePracticePosters } =
+        await import('./engine/PlayModeSnapshot');
       const modePosters = capturePlayModePosters(renderer);
       uiMgr.setPlayModePosters(modePosters);
       const practicePosters = capturePracticePosters(renderer);
@@ -124,11 +136,11 @@ async function bootstrap(): Promise<void> {
 
   try {
     if (isMobile) {
-      setBootProgress(82, 'Menyediakan permainan...');
+      setBootProgress(88, 'Menyediakan permainan...');
       uiMgr.preloadEssentialAssets();
     } else {
       await uiMgr.preloadAssets((done, total) => {
-        const pct = 45 + Math.round((done / Math.max(1, total)) * 55);
+        const pct = 62 + Math.round((done / Math.max(1, total)) * 38);
         setBootProgress(pct, `Menyediakan koleksi & arena (${pct}%)...`);
       });
     }
@@ -139,7 +151,7 @@ async function bootstrap(): Promise<void> {
       window.setTimeout(() => {
         bootLoader.remove();
         uiMgr.maybeShowDailyRewardOnLaunch();
-      }, 260);
+      }, 220);
     } else {
       uiMgr.maybeShowDailyRewardOnLaunch();
     }
@@ -148,7 +160,7 @@ async function bootstrap(): Promise<void> {
   if (isMobile) {
     window.setTimeout(() => {
       void uiMgr.preloadAssetsInBackground(() => gameMgr.state === 'IDLE');
-    }, 650);
+    }, 1800);
   }
 
   const syncViewport = () => {
