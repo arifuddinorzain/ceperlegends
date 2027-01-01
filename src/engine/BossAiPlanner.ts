@@ -1,5 +1,34 @@
-import { FlickParameters, SurfacePhysicsConfig } from '../types/game';
+import {
+  FlickParameters,
+  OnlineMatchSession,
+  PlayMode,
+  SurfacePhysicsConfig,
+} from '../types/game';
 import { CAP_RADIUS } from './BottleCapGeometry';
+
+/**
+ * Returns the miss/Garip probability for AI opponents that use smart Songket + Hand Barrier
+ * tactics (Tournament Stages 6-8 and Online random matchmaking bots), or null for standard AI.
+ */
+export function getSmartAiMissChance(ctx: {
+  mode: PlayMode;
+  activeTournamentStage: number;
+  onlineSession: Pick<OnlineMatchSession, 'subMode' | 'isLiveRemote'> | null;
+}): number | null {
+  if (ctx.mode === 'vs_tournament') {
+    if (ctx.activeTournamentStage === 8) return 0.5;
+    if (ctx.activeTournamentStage === 6 || ctx.activeTournamentStage === 7) return 0.6;
+    return null;
+  }
+  if (
+    ctx.mode === 'vs_online' &&
+    !ctx.onlineSession?.isLiveRemote &&
+    ctx.onlineSession?.subMode !== 'vs_friends'
+  ) {
+    return 0.5;
+  }
+  return null;
+}
 
 export interface PointXZ {
   x: number;
@@ -31,6 +60,7 @@ export interface BossPlanInput {
   isJambanShot: boolean;
   validateHandPlacement: (x: number, z: number, rotY: number) => boolean;
   rng?: () => number;
+  missOrGaripChance?: number;
 }
 
 function pointToSegmentDist(p: PointXZ, a: PointXZ, b: PointXZ): { dist: number; t: number } {
@@ -99,7 +129,8 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
   const nx = -uz;
   const nz = ux;
 
-  const willMissOrGarip = rng() < 0.5;
+  const failChance = Math.min(1, Math.max(0, input.missOrGaripChance ?? 0.5));
+  const willMissOrGarip = rng() < failChance;
   const directClearance = minSegmentClearance(s, t, otherCaps);
   const corridorBlocked = directClearance < CAP_RADIUS * 2.7;
 

@@ -43,7 +43,7 @@ import { CeperPhysics, CollisionEventInfo } from './CeperPhysics';
 import { CeperCap, CeperController } from './CeperController';
 import { TargetSelectionManager } from './TargetSelectionManager';
 import { MenimpangDetector } from './MenimpangDetector';
-import { BossTurnPlan, planBossStage8Turn } from './BossAiPlanner';
+import { BossTurnPlan, getSmartAiMissChance, planBossStage8Turn } from './BossAiPlanner';
 import { ToxicSlimeController } from './ToxicSlimeController';
 import { ScoringManager } from './ScoringManager';
 import { EnvironmentManager } from './EnvironmentManager';
@@ -1595,7 +1595,13 @@ export class GameStateManager {
       return;
     }
 
-    if (this.mode === 'vs_tournament' && this.activeTournamentStage === 8) {
+    const smartMissChance = getSmartAiMissChance({
+      mode: this.mode,
+      activeTournamentStage: this.activeTournamentStage,
+      onlineSession: this.onlineSession,
+    });
+
+    if (smartMissChance !== null) {
       const sp = shooter.body.translation();
       const tp = target.body.translation();
       const otherCaps = this.ceperCtrl.caps
@@ -1612,6 +1618,7 @@ export class GameStateManager {
         surface: this.arena.surface,
         arenaRadius: this.arena.arenaRadius,
         handWallThick: this.handCtrl.wallThick,
+        missOrGaripChance: smartMissChance,
         inMenimpangPhase: this.inMenimpangPhase,
         isJambanShot: this.targetMgr.pairs.length === 1,
         validateHandPlacement: (x, z, rotY) =>

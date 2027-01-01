@@ -2018,6 +2018,7 @@ export class UIManager {
 
     const renderStageDetail = () => {
       const stageCfg = getTournamentStage(this.selectedTournamentStage);
+      const isStageUnlocked = stageCfg.stage <= unlockedMax;
       const stars = this.game.progress.tournamentStars[stageCfg.stage] ?? 0;
       const effectiveReward = getEffectiveTournamentRewardType(stageCfg, this.game.progress);
       const arena = getArena(stageCfg.arenaId);
@@ -2061,12 +2062,22 @@ export class UIManager {
           </div>
         </div>
 
-        <button id="tourn-start" class="btn-trad btn-trad-primary" style="width:100%;justify-content:center;margin-top:auto;">
-          <span>▶ Cabar Tahap ${stageCfg.stage}</span>
-        </button>
+        ${
+          isStageUnlocked
+            ? `<button id="tourn-start" class="btn-trad btn-trad-primary" style="width:100%;justify-content:center;margin-top:auto;">
+                <span>▶ Cabar Tahap ${stageCfg.stage}</span>
+              </button>`
+            : `<button id="tourn-start" class="btn-trad is-stage-locked" disabled style="width:100%;justify-content:center;margin-top:auto;" title="Habiskan Tahap ${stageCfg.stage - 1} dahulu untuk buka">
+                <span>🔒 Terkunci</span>
+              </button>`
+        }
       `;
 
       panel.querySelector('#tourn-start')!.addEventListener('click', () => {
+        if (!isStageUnlocked) {
+          this.audio.playKnockout(false);
+          return;
+        }
         this.audio.playUiClick();
         this.selectedMode = 'vs_tournament';
         this.showTournamentVsIntro(stageCfg.stage);
@@ -2095,10 +2106,6 @@ export class UIManager {
     nodeEls.forEach((btn) => {
       btn.addEventListener('click', () => {
         const num = Number(btn.getAttribute('data-stage'));
-        if (num > unlockedMax) {
-          this.audio.playKnockout(false);
-          return;
-        }
         this.audio.playUiClick();
         this.selectedTournamentStage = num;
         nodeEls.forEach((n) =>

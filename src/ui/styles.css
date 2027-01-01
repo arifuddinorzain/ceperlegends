@@ -1499,12 +1499,31 @@ body,
 }
 
 .story-node.locked {
-  cursor: not-allowed;
+  cursor: pointer;
   filter: grayscale(0.55) brightness(0.76);
 }
 
 .story-node.locked:hover {
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(1.06);
+  z-index: 4;
+}
+
+.story-node.locked.selected {
+  filter: grayscale(0.2) brightness(0.92);
+}
+
+.btn-trad.is-stage-locked {
+  background: linear-gradient(180deg, rgba(51, 65, 85, 0.88) 0%, rgba(15, 23, 42, 0.94) 100%);
+  border-color: rgba(148, 163, 184, 0.45);
+  color: #cbd5e1;
+  cursor: not-allowed;
+  opacity: 0.88;
+  box-shadow: none;
+}
+
+.btn-trad.is-stage-locked:hover {
+  transform: none;
+  filter: none;
 }
 
 .story-hut {
