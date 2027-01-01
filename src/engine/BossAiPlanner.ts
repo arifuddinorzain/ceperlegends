@@ -6,18 +6,28 @@ import {
 } from '../types/game';
 import { CAP_RADIUS } from './BottleCapGeometry';
 
+export interface SmartAiPlanConfig {
+  missOrGaripChance: number;
+  songketOnly?: boolean;
+}
+
 /**
- * Returns the miss/Garip probability for AI opponents that use smart Songket + Hand Barrier
- * tactics (Tournament Stages 6-8 and Online random matchmaking bots), or null for standard AI.
+ * Returns the smart AI tactic configuration for Tournament Stages 5-8 and Online random
+ * matchmaking bots, or null for standard bot / lower tournament stages (1-4).
  */
-export function getSmartAiMissChance(ctx: {
+export function getSmartAiPlanConfig(ctx: {
   mode: PlayMode;
   activeTournamentStage: number;
   onlineSession: Pick<OnlineMatchSession, 'subMode' | 'isLiveRemote'> | null;
-}): number | null {
+}): SmartAiPlanConfig | null {
   if (ctx.mode === 'vs_tournament') {
-    if (ctx.activeTournamentStage === 8) return 0.5;
-    if (ctx.activeTournamentStage === 6 || ctx.activeTournamentStage === 7) return 0.6;
+    if (ctx.activeTournamentStage === 8) return { missOrGaripChance: 0.5 };
+    if (ctx.activeTournamentStage === 6 || ctx.activeTournamentStage === 7) {
+      return { missOrGaripChance: 0.6 };
+    }
+    if (ctx.activeTournamentStage === 5) {
+      return { missOrGaripChance: 0.3, songketOnly: true };
+    }
     return null;
   }
   if (
@@ -25,9 +35,21 @@ export function getSmartAiMissChance(ctx: {
     !ctx.onlineSession?.isLiveRemote &&
     ctx.onlineSession?.subMode !== 'vs_friends'
   ) {
-    return 0.5;
+    return { missOrGaripChance: 0.5 };
   }
   return null;
+}
+
+/**
+ * Returns the miss/Garip probability for AI opponents that use smart Songket / Hand Barrier
+ * tactics, or null for standard AI.
+ */
+export function getSmartAiMissChance(ctx: {
+  mode: PlayMode;
+  activeTournamentStage: number;
+  onlineSession: Pick<OnlineMatchSession, 'subMode' | 'isLiveRemote'> | null;
+}): number | null {
+  return getSmartAiPlanConfig(ctx)?.missOrGaripChance ?? null;
 }
 
 export interface PointXZ {
@@ -61,6 +83,7 @@ export interface BossPlanInput {
   validateHandPlacement: (x: number, z: number, rotY: number) => boolean;
   rng?: () => number;
   missOrGaripChance?: number;
+  songketOnly?: boolean;
 }
 
 function pointToSegmentDist(p: PointXZ, a: PointXZ, b: PointXZ): { dist: number; t: number } {
@@ -142,7 +165,7 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
     bankDist: number;
   } | null = null;
 
-  if (!inMenimpangPhase && !isJambanShot && directDist >= 0.9) {
+  if (!input.songketOnly && !inMenimpangPhase && !isJambanShot && directDist >= 0.9) {
     const rotY = Math.atan2(ux, uz);
     // Slightly ahead of midpoint (~0.48) compensates for 0.88 hand restitution vs tangential speed
     const midPt: PointXZ = {
@@ -186,7 +209,7 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
   let kind: BossTurnPlan['kind'] = 'direct';
   const bankHasClearLane = Boolean(bestBank && bestBank.clearance >= CAP_RADIUS * 2.15);
 
-  if (inMenimpangPhase || isJambanShot) {
+  if (input.songketOnly || inMenimpangPhase || isJambanShot) {
     kind = 'songket';
   } else if (bestBank && (bankHasClearLane ? rng() < 0.52 : rng() < 0.25)) {
     kind = 'hand_bank';
@@ -239,7 +262,7 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
       if (nearestBystander && rng() < 0.55) {
         // Shoot toward/across a bystander cap (or lob too low over blocker) to risk Garip/wrong hit
         finalAngle = Math.atan2(nearestBystander.z - s.z, nearestBystander.x - s.x) + (rng() - 0.5) * 0.04;
-        if (corridorBlocked && !inMenimpangPhase) {
+        if (corridorBlocked && !inMenimpangPhase && !input.songketOnly) {
           elevation = 0.08;
         }
       } else {

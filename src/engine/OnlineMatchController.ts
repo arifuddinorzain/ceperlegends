@@ -478,7 +478,7 @@ export class OnlineMatchController {
           this.publishCloud(transport, 'to_guest', roomCode, {
             kind: '_join_err',
             targetId: senderId,
-            message: `Bilik "${roomCode}" sudah penuh (2/2 pemain).`,
+            message: `Party "${roomCode}" sudah penuh (2/2 pemain).`,
           });
         }
         return;
@@ -540,7 +540,7 @@ export class OnlineMatchController {
         window.clearTimeout(this.bcJoinTimeout);
         this.cloudJoinRetryTimer = 0;
         this.clearCloudRoomSubscriptions(roomCode);
-        pending.callbacks.onError?.(String(msg.message ?? 'Gagal menyertai bilik.'));
+        pending.callbacks.onError?.(String(msg.message ?? 'Gagal menyertai party.'));
         return;
       }
       if (
@@ -857,7 +857,7 @@ export class OnlineMatchController {
           if (this.hostedRoomInfo) this.hostedRoomInfo.code = code;
           callbacks.onRoomCreated?.(code, 'ws');
         } else if (type === 'room_error') {
-          callbacks.onError?.(String(msg.message ?? 'Gagal menyertai bilik.'));
+          callbacks.onError?.(String(msg.message ?? 'Gagal menyertai party.'));
         } else if (type === 'room_matched') {
           window.clearTimeout(this.quickFallbackTimer);
           window.clearTimeout(this.bcJoinTimeout);
@@ -988,7 +988,7 @@ export class OnlineMatchController {
   ): void {
     const code = normalizeRoomCode(rawCode);
     if (code.length < 4) {
-      callbacks.onError?.('Sila masukkan kod bilik sekurang-kurangnya 4 aksara.');
+      callbacks.onError?.('Sila masukkan kod party sekurang-kurangnya 4 aksara.');
       return;
     }
     this.cancelSearch();
@@ -1112,7 +1112,7 @@ export class OnlineMatchController {
               callbacks.onError?.('Gagal menyambung ke pelayan dalam talian.');
             } else {
               this.cloudJoinTimeout = window.setTimeout(() => {
-                callbacks.onError?.(`Kod bilik "${code}" tidak dijumpai atau sudah tamat tempoh.`);
+                callbacks.onError?.(`Kod party "${code}" tidak dijumpai atau sudah tamat tempoh.`);
               }, 1600);
             }
             return;
@@ -1130,7 +1130,7 @@ export class OnlineMatchController {
           window.clearTimeout(this.ntfyBackupTimer);
           this.cloudJoinRetryTimer = 0;
           this.clearCloudRoomSubscriptions(code);
-          callbacks.onError?.(`Kod bilik "${code}" tidak dijumpai atau sudah tamat tempoh.`);
+          callbacks.onError?.(`Kod party "${code}" tidak dijumpai atau sudah tamat tempoh.`);
         }, 8000);
       })();
     };

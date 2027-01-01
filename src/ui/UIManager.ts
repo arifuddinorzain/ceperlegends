@@ -1558,11 +1558,11 @@ export class UIManager {
                   <img class="online-duel-mini is-right" src="/assets/modes/online-character.png" alt="" />
                 </div>
                 <div class="online-card-heading">
-                  <span class="online-card-sub">Main Dengan Kod Bilik</span>
+                  <span class="online-card-sub">Main Dengan Kod Party</span>
                 </div>
 
                 <div class="online-friends-block">
-                  <button id="btn-online-create" class="btn-trad online-clean-btn">🏠 Cipta Kod Bilik</button>
+                  <button id="btn-online-create" class="btn-trad online-clean-btn">🏠 Cipta Kod Party</button>
                   <div id="online-created-bar" class="online-created-bar hidden">
                     <div class="online-created-left">
                       <span class="online-pulse-dot" aria-hidden="true"></span>
@@ -1751,7 +1751,7 @@ export class UIManager {
       setSearching1v1(false);
       friendsMsgEl.classList.add('hidden');
       btnCreate.disabled = true;
-      btnCreate.textContent = '⏳ Membuka bilik...';
+      btnCreate.textContent = '⏳ Membuka party...';
 
       this.onlineCtrl.createFriendRoom(
         playerName,
@@ -1760,7 +1760,7 @@ export class UIManager {
         {
           onRoomCreated: (code) => {
             btnCreate.disabled = false;
-            btnCreate.textContent = '🏠 Cipta Kod Bilik';
+            btnCreate.textContent = '🏠 Cipta Kod Party';
             createdCodeEl.textContent = code;
             btnCreate.classList.add('hidden');
             createdBar.classList.remove('hidden');
@@ -1769,7 +1769,7 @@ export class UIManager {
           onMatched: onMatchedSession,
           onError: (msg) => {
             btnCreate.disabled = false;
-            btnCreate.textContent = '🏠 Cipta Kod Bilik';
+            btnCreate.textContent = '🏠 Cipta Kod Party';
             showFriendsMsg(msg, true);
           },
         }
@@ -1824,7 +1824,7 @@ export class UIManager {
         this.game.progress.selectedSkinId
       );
       friendsMsgEl.classList.add('hidden');
-      showFriendsMsg('Menyambung ke bilik rakan...');
+      showFriendsMsg('Menyambung ke party rakan...');
       this.onlineCtrl.joinFriendRoom(
         codeInput.value,
         playerName,
@@ -2116,8 +2116,16 @@ export class UIManager {
       valRoundsEl.textContent = `${stageCfg.rounds} Pusingan`;
       valRewardEl.className = `tourn-paper-val tourn-reward-label reward-text-${effectiveReward}`;
       valRewardEl.innerHTML = this.getRewardDetailHtml(effectiveReward, stageCfg.rewardCoins);
-      valPerkEl.className = `tourn-paper-val ${stageCfg.stage === 8 ? 'is-toxic-perk' : 'is-no-perk'}`;
-      valPerkEl.textContent = stageCfg.stage === 8 ? 'Lendir Hijau' : 'Tiada';
+      const perkLabel =
+        stageCfg.stage === 8 ? 'Lendir Hijau' : stageCfg.stage === 5 ? 'Genius' : 'Tiada';
+      const perkClass =
+        stageCfg.stage === 8
+          ? 'is-toxic-perk'
+          : stageCfg.stage === 5
+            ? 'is-genius-perk'
+            : 'is-no-perk';
+      valPerkEl.className = `tourn-paper-val ${perkClass}`;
+      valPerkEl.textContent = perkLabel;
 
       startBtnEl.classList.toggle('btn-trad-primary', isStageUnlocked);
       startBtnEl.classList.toggle('is-stage-locked', !isStageUnlocked);

@@ -24,7 +24,7 @@ import { HandBarrierController } from '../engine/HandBarrierController';
 import { MENIMBANG_HAND_Y, MenimbangController } from '../engine/MenimbangController';
 import { CeperCap, CeperController } from '../engine/CeperController';
 import { evaluateGaripCollision } from '../engine/GaripRule';
-import { getSmartAiMissChance, planBossStage8Turn } from '../engine/BossAiPlanner';
+import { getSmartAiMissChance, getSmartAiPlanConfig, planBossStage8Turn } from '../engine/BossAiPlanner';
 import { ToxicSlimeController } from '../engine/ToxicSlimeController';
 import { MenuShowcaseManager } from '../engine/MenuShowcaseManager';
 import { CameraController } from '../engine/CameraController';
@@ -2446,10 +2446,17 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
     expect(
       getSmartAiMissChance({
         mode: 'vs_tournament',
-        activeTournamentStage: 5,
+        activeTournamentStage: 4,
         onlineSession: null,
       })
     ).toBeNull();
+    expect(
+      getSmartAiPlanConfig({
+        mode: 'vs_tournament',
+        activeTournamentStage: 5,
+        onlineSession: null,
+      })
+    ).toEqual({ missOrGaripChance: 0.3, songketOnly: true });
 
     const arena = getArena('kampung');
     let missCount = 0;
@@ -2488,6 +2495,44 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
     expect(missRate).toBeLessThan(0.62);
     expect(sawSongket).toBe(true);
     expect(sawHandBank).toBe(true);
+  });
+
+  it('Tournament Stage 5 Genius AI shoots Songket only (no ground/hand shots) with 30% miss or Garip rate', () => {
+    const arena = getArena('sekolah');
+    let missCount = 0;
+    const totalTrials = 250;
+
+    for (let i = 0; i < totalTrials; i++) {
+      let rngState = 5555 + i * 173;
+      const seededRng = () => {
+        rngState = (rngState * 1664525 + 1013904223) >>> 0;
+        return rngState / 4294967296;
+      };
+
+      const plan = planBossStage8Turn({
+        shooterPos: { x: -1.4, z: 1.5 },
+        targetPos: { x: 1.4, z: -1.2 },
+        otherCaps: [{ x: 0.0, z: 0.15 }],
+        surface: arena.surface,
+        arenaRadius: arena.arenaRadius,
+        handWallThick: 0.032,
+        inMenimpangPhase: false,
+        isJambanShot: false,
+        validateHandPlacement: () => true,
+        rng: seededRng,
+        missOrGaripChance: 0.3,
+        songketOnly: true,
+      });
+
+      expect(plan.kind).toBe('songket');
+      expect(plan.handPlacement).toBeUndefined();
+      expect(plan.shotParams.elevation).toBeGreaterThanOrEqual(0.38);
+      if (plan.willMissOrGarip) missCount++;
+    }
+
+    const missRate = missCount / totalTrials;
+    expect(missRate).toBeGreaterThan(0.2);
+    expect(missRate).toBeLessThan(0.42);
   });
 });
 
