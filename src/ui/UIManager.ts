@@ -2563,7 +2563,7 @@ export class UIManager {
           <div class="modal-header">
             <div>
               <h2 class="modal-title">KOLEKSI CEPER</h2>
-              <div style="font-size:0.82rem;color:#e7d7b8;margin-top:2px;">Menyediakan semua rekaan tudung botol...</div>
+              <div class="collection-header-sub">Menyediakan semua rekaan tudung botol...</div>
             </div>
             <button id="modal-close" class="btn-hud btn-hud-icon modal-close-btn" title="Tutup" aria-label="Tutup">✕</button>
           </div>
@@ -2611,9 +2611,9 @@ export class UIManager {
         <div class="modal-header">
           <div>
             <h2 class="modal-title">KOLEKSI CEPER</h2>
-            <div style="font-size:0.82rem;color:#e7d7b8;margin-top:2px;">Pilih set 5 tudung botol untuk dimainkan.</div>
+            <div class="collection-header-sub">Pilih set 5 tudung botol untuk dimainkan.</div>
           </div>
-          <div style="display:flex;align-items:center;gap:10px;">
+          <div class="collection-header-right">
             <span class="coin-badge">${this.renderGoldCoinSvg(18)} ${prog.coins}</span>
             <button id="modal-close" class="btn-hud btn-hud-icon modal-close-btn" title="Tutup" aria-label="Tutup">✕</button>
           </div>

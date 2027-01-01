@@ -129,8 +129,10 @@ export function applyUiRootScale(
   const scale = computeUiScale(viewW, viewH);
   activeUiScale = scale;
   const isTouchHud = isMobileDevice() || scale < 0.999;
+  const isMobileLayout = isMobileDevice() || scale < 0.72;
   if (typeof document !== 'undefined' && document.body) {
     document.body.classList.toggle('is-touch-hud', isTouchHud);
+    document.body.classList.toggle('is-mobile-layout', isMobileLayout);
   }
   if (!uiRoot) return scale;
 

@@ -2531,6 +2531,18 @@ body,
   width: 100%;
 }
 
+.collection-header-sub {
+  font-size: 0.82rem;
+  color: #e7d7b8;
+  margin-top: 2px;
+}
+
+.collection-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .cap-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
@@ -6204,6 +6216,95 @@ body.is-touch-hud .end-summary-wrap .end-close-x {
   width: 48px;
   height: 48px;
   font-size: 1.15rem;
+}
+
+/* Mobile Koleksi Ceper: 3 skins per row with enlarged cards & readable header */
+body.is-mobile-layout .modal-card-collection .modal-header {
+  padding:
+    max(20px, env(safe-area-inset-top))
+    max(28px, env(safe-area-inset-right))
+    18px
+    max(28px, env(safe-area-inset-left));
+}
+
+body.is-mobile-layout .modal-card-collection .modal-title {
+  font-size: 1.82rem;
+}
+
+body.is-mobile-layout .modal-card-collection .collection-header-sub {
+  font-size: 1.08rem;
+  margin-top: 4px;
+}
+
+body.is-mobile-layout .modal-card-collection .collection-header-right {
+  gap: 14px;
+}
+
+body.is-mobile-layout .modal-card-collection .coin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.24rem;
+  padding: 8px 18px;
+}
+
+body.is-mobile-layout .modal-card-collection .coin-badge .gold-coin-svg {
+  width: 24px;
+  height: 24px;
+}
+
+body.is-mobile-layout .modal-card-collection .modal-close-btn {
+  width: 50px;
+  height: 50px;
+  font-size: 1.26rem;
+}
+
+body.is-mobile-layout .modal-card-collection .cap-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+body.is-mobile-layout .modal-card-collection .cap-card {
+  padding: 18px 16px;
+  gap: 10px;
+  border-radius: 20px;
+}
+
+body.is-mobile-layout .modal-card-collection .cap-swatch-row {
+  height: 78px;
+}
+
+body.is-mobile-layout .modal-card-collection .cap-swatch-mini {
+  width: 62px;
+  height: 62px;
+}
+
+body.is-mobile-layout .modal-card-collection .cap-swatch-mini + .cap-swatch-mini {
+  margin-left: -14px;
+}
+
+body.is-mobile-layout .modal-card-collection .rarity-tag {
+  font-size: 0.82rem;
+  padding: 4px 12px;
+}
+
+body.is-mobile-layout .modal-card-collection .cap-card-name {
+  font-size: 1.2rem;
+}
+
+body.is-mobile-layout .modal-card-collection .cap-card-sub {
+  font-size: 0.92rem;
+  min-height: 36px;
+}
+
+body.is-mobile-layout .modal-card-collection .cap-card button {
+  padding: 12px 16px !important;
+  font-size: 1.05rem;
+}
+
+body.is-mobile-layout .modal-card-collection .cap-card button .gold-coin-svg {
+  width: 21px;
+  height: 21px;
 }
 
 /* =========================================================
