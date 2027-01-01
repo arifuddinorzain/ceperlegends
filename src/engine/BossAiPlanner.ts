@@ -9,6 +9,7 @@ import { CAP_RADIUS } from './BottleCapGeometry';
 export interface SmartAiPlanConfig {
   missOrGaripChance: number;
   songketOnly?: boolean;
+  avoidGarip?: boolean;
 }
 
 /**
@@ -26,7 +27,7 @@ export function getSmartAiPlanConfig(ctx: {
       return { missOrGaripChance: 0.6 };
     }
     if (ctx.activeTournamentStage === 5) {
-      return { missOrGaripChance: 0.3, songketOnly: true };
+      return { missOrGaripChance: 0.1, avoidGarip: true };
     }
     return null;
   }
@@ -84,6 +85,7 @@ export interface BossPlanInput {
   rng?: () => number;
   missOrGaripChance?: number;
   songketOnly?: boolean;
+  avoidGarip?: boolean;
 }
 
 function pointToSegmentDist(p: PointXZ, a: PointXZ, b: PointXZ): { dist: number; t: number } {
@@ -205,12 +207,19 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
     }
   }
 
-  // Decide tactic: Boss heavily favors Songket & Hand Bank skills
+  // Decide tactic: Boss/Genius favors Hand Bank & Songket skills
   let kind: BossTurnPlan['kind'] = 'direct';
-  const bankHasClearLane = Boolean(bestBank && bestBank.clearance >= CAP_RADIUS * 2.15);
+  const minSafeClearance = input.avoidGarip ? CAP_RADIUS * 2.45 : CAP_RADIUS * 2.15;
+  const bankHasClearLane = Boolean(bestBank && bestBank.clearance >= minSafeClearance);
 
   if (input.songketOnly || inMenimpangPhase || isJambanShot) {
     kind = 'songket';
+  } else if (input.avoidGarip) {
+    if (bestBank && bankHasClearLane && rng() < 0.52) {
+      kind = 'hand_bank';
+    } else {
+      kind = 'songket';
+    }
   } else if (bestBank && (bankHasClearLane ? rng() < 0.52 : rng() < 0.25)) {
     kind = 'hand_bank';
   } else if (corridorBlocked || rng() < 0.68) {
@@ -221,15 +230,25 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
     const aimDx = bestBank.hitPt.x - s.x;
     const aimDz = bestBank.hitPt.z - s.z;
     const baseAngle = Math.atan2(aimDz, aimDx);
-    const errAngle = willMissOrGarip
-      ? (rng() < 0.5 ? -1 : 1) * (0.12 + rng() * 0.14)
-      : (rng() - 0.5) * 0.016;
-    const finalAngle = baseAngle + errAngle;
+    let finalAngle = baseAngle + (rng() - 0.5) * 0.016;
+    if (willMissOrGarip) {
+      if (input.avoidGarip) {
+        finalAngle = pickSafeMissAngle(
+          s,
+          baseAngle,
+          Math.hypot(aimDx, aimDz) + 0.35,
+          otherCaps,
+          0.14 + rng() * 0.1
+        );
+      } else {
+        finalAngle = baseAngle + (rng() < 0.5 ? -1 : 1) * (0.12 + rng() * 0.14);
+      }
+    }
     const power = computeShotPower(
       bestBank.bankDist * 1.12,
       surface,
       false,
-      willMissOrGarip ? 1.25 : 0.95
+      willMissOrGarip ? (input.avoidGarip ? 0.92 : 1.25) : 0.95
     );
 
     return {
@@ -248,7 +267,6 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
 
   if (kind === 'songket') {
     const baseAngle = Math.atan2(dz, dx);
-    // Inaccurate 50% branch: either clips a bystander cap (Garip / salah sasaran) or drifts wide
     let finalAngle = baseAngle + (rng() - 0.5) * 0.018;
     let elevation = inMenimpangPhase
       ? (22 * Math.PI) / 180
@@ -258,16 +276,27 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
     let power = computeShotPower(directDist, surface, inMenimpangPhase, 0.85);
 
     if (willMissOrGarip) {
-      const nearestBystander = findClosestBystanderNearLine(s, t, otherCaps);
-      if (nearestBystander && rng() < 0.55) {
-        // Shoot toward/across a bystander cap (or lob too low over blocker) to risk Garip/wrong hit
-        finalAngle = Math.atan2(nearestBystander.z - s.z, nearestBystander.x - s.x) + (rng() - 0.5) * 0.04;
-        if (corridorBlocked && !inMenimpangPhase && !input.songketOnly) {
-          elevation = 0.08;
-        }
+      if (input.avoidGarip) {
+        finalAngle = pickSafeMissAngle(
+          s,
+          baseAngle,
+          directDist + 0.5,
+          otherCaps,
+          0.15 + rng() * 0.1
+        );
+        power = Math.min(0.96, power * (rng() < 0.5 ? 0.84 : 1.12));
       } else {
-        finalAngle = baseAngle + (rng() < 0.5 ? -1 : 1) * (0.12 + rng() * 0.13);
-        power = Math.min(0.96, power * (rng() < 0.5 ? 0.82 : 1.18));
+        const nearestBystander = findClosestBystanderNearLine(s, t, otherCaps);
+        if (nearestBystander && rng() < 0.55) {
+          // Shoot toward/across a bystander cap (or lob too low over blocker) to risk Garip/wrong hit
+          finalAngle = Math.atan2(nearestBystander.z - s.z, nearestBystander.x - s.x) + (rng() - 0.5) * 0.04;
+          if (corridorBlocked && !inMenimpangPhase && !input.songketOnly) {
+            elevation = 0.08;
+          }
+        } else {
+          finalAngle = baseAngle + (rng() < 0.5 ? -1 : 1) * (0.12 + rng() * 0.13);
+          power = Math.min(0.96, power * (rng() < 0.5 ? 0.82 : 1.18));
+        }
       }
     }
 
@@ -310,6 +339,30 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
       spin: 0,
     },
   };
+}
+
+function pickSafeMissAngle(
+  origin: PointXZ,
+  baseAngle: number,
+  rayDist: number,
+  otherCaps: PointXZ[],
+  mag: number
+): number {
+  const candidates = [baseAngle + mag, baseAngle - mag];
+  let bestAngle = candidates[0];
+  let bestClearance = -1;
+  for (const ang of candidates) {
+    const endPt: PointXZ = {
+      x: origin.x + Math.cos(ang) * rayDist,
+      z: origin.z + Math.sin(ang) * rayDist,
+    };
+    const clearance = minSegmentClearance(origin, endPt, otherCaps);
+    if (clearance > bestClearance) {
+      bestClearance = clearance;
+      bestAngle = ang;
+    }
+  }
+  return bestAngle;
 }
 
 function findClosestBystanderNearLine(

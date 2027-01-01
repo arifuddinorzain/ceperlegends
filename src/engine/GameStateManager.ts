@@ -1620,6 +1620,7 @@ export class GameStateManager {
         handWallThick: this.handCtrl.wallThick,
         missOrGaripChance: smartAiCfg.missOrGaripChance,
         songketOnly: smartAiCfg.songketOnly,
+        avoidGarip: smartAiCfg.avoidGarip,
         inMenimpangPhase: this.inMenimpangPhase,
         isJambanShot: this.targetMgr.pairs.length === 1,
         validateHandPlacement: (x, z, rotY) =>

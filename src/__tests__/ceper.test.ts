@@ -2456,7 +2456,7 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
         activeTournamentStage: 5,
         onlineSession: null,
       })
-    ).toEqual({ missOrGaripChance: 0.3, songketOnly: true });
+    ).toEqual({ missOrGaripChance: 0.1, avoidGarip: true });
 
     const arena = getArena('kampung');
     let missCount = 0;
@@ -2497,10 +2497,13 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
     expect(sawHandBank).toBe(true);
   });
 
-  it('Tournament Stage 5 Genius AI shoots Songket only (no ground/hand shots) with 30% miss or Garip rate', () => {
+  it('Tournament Stage 5 Genius AI uses Hand Bank & Songket shots with 10% miss rate and avoids Garip', () => {
     const arena = getArena('sekolah');
     let missCount = 0;
-    const totalTrials = 250;
+    let sawSongket = false;
+    let sawHandBank = false;
+    const totalTrials = 300;
+    const bystander = { x: 0.42, z: -0.18 };
 
     for (let i = 0; i < totalTrials; i++) {
       let rngState = 5555 + i * 173;
@@ -2509,10 +2512,11 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
         return rngState / 4294967296;
       };
 
+      const shooterPos = { x: -1.4, z: 1.5 };
       const plan = planBossStage8Turn({
-        shooterPos: { x: -1.4, z: 1.5 },
+        shooterPos,
         targetPos: { x: 1.4, z: -1.2 },
-        otherCaps: [{ x: 0.0, z: 0.15 }],
+        otherCaps: [bystander],
         surface: arena.surface,
         arenaRadius: arena.arenaRadius,
         handWallThick: 0.032,
@@ -2520,19 +2524,34 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
         isJambanShot: false,
         validateHandPlacement: () => true,
         rng: seededRng,
-        missOrGaripChance: 0.3,
-        songketOnly: true,
+        missOrGaripChance: 0.1,
+        avoidGarip: true,
       });
 
-      expect(plan.kind).toBe('songket');
-      expect(plan.handPlacement).toBeUndefined();
-      expect(plan.shotParams.elevation).toBeGreaterThanOrEqual(0.38);
-      if (plan.willMissOrGarip) missCount++;
+      expect(plan.kind === 'songket' || plan.kind === 'hand_bank').toBe(true);
+      if (plan.kind === 'songket') {
+        sawSongket = true;
+        expect(plan.shotParams.elevation).toBeGreaterThanOrEqual(0.38);
+      }
+      if (plan.kind === 'hand_bank') {
+        sawHandBank = true;
+        expect(plan.handPlacement).toBeDefined();
+      }
+      if (plan.willMissOrGarip) {
+        missCount++;
+        // Verify Stage 5 Genius AI does not intentionally shoot toward the bystander cap
+        const toBystander = Math.atan2(bystander.z - shooterPos.z, bystander.x - shooterPos.x);
+        const shotAngle = Math.atan2(plan.shotParams.directionZ, plan.shotParams.directionX);
+        const diff = Math.abs(Math.atan2(Math.sin(shotAngle - toBystander), Math.cos(shotAngle - toBystander)));
+        expect(diff).toBeGreaterThan(0.08);
+      }
     }
 
     const missRate = missCount / totalTrials;
-    expect(missRate).toBeGreaterThan(0.2);
-    expect(missRate).toBeLessThan(0.42);
+    expect(missRate).toBeGreaterThan(0.05);
+    expect(missRate).toBeLessThan(0.16);
+    expect(sawSongket).toBe(true);
+    expect(sawHandBank).toBe(true);
   });
 });
 
