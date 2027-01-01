@@ -1357,7 +1357,7 @@ export class GameStateManager {
         activatedToxicNow
           ? '☣ BOS AKTIFKAN CEPER TOKSIK! ELAK LENDIR HIJAU!'
           : playedMaghribNow
-            ? '👵 "Sudah-sudahlah tu main, dah nak maghrib ni..."'
+            ? '🏠 "Dah, dahlah tu, dah nak maghrib ni..."'
             : customBanner ??
                 `${this.getCurrentTurnNameBM()}: Tembak ${this.targetMgr.currentTarget?.label ?? ''}`,
         activatedToxicNow || playedMaghribNow ? 3.2 : 2.2
@@ -1446,7 +1446,7 @@ export class GameStateManager {
         activatedToxicNow
           ? '☣ BOS AKTIFKAN CEPER TOKSIK! ELAK LENDIR HIJAU!'
           : playedMaghribNow
-            ? '👵 "Sudah-sudahlah tu main, dah nak maghrib ni..."'
+            ? '🏠 "Dah, dahlah tu, dah nak maghrib ni..."'
             : 'FASA MENIMPANG! Jentik ceper supaya bertindih',
         3.2
       );

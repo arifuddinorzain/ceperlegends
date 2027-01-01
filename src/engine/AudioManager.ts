@@ -3,7 +3,7 @@ import { isMobileDevice } from '../utils/device';
 
 export const BGM_TRACK_URL = './audio/war-anthem.mp3';
 export const GARIP_VOICE_URL = './audio/garip.mp3';
-export const MAGHRIB_VOICE_URL = './audio/maghrib.mp3';
+export const MAGHRIB_VOICE_URL = './audio/maghrib.wav';
 
 export class AudioManager {
   private ctx: AudioContext | null = null;
@@ -524,7 +524,7 @@ export class AudioManager {
   }
 
   /**
-   * Plays an elderly kampung mother's call ("Sudah-sudahlah tu main, dah nak maghrib ni.")
+   * Plays the kampung call ("Dah, dahlah tu, dah nak maghrib ni.")
    * when playing round 2 on Halaman Rumah Kampung.
    */
   public playMaghribVoice(): void {
@@ -533,18 +533,12 @@ export class AudioManager {
     if (this.ctx && this.sfxGain && this.maghribBuffer) {
       const src = this.ctx.createBufferSource();
       src.buffer = this.maghribBuffer;
-      // Gently lower pitch & tempo for a warm elderly Malay female cadence
-      src.playbackRate.value = 0.88;
-
-      const warmthFilter = this.ctx.createBiquadFilter();
-      warmthFilter.type = 'lowpass';
-      warmthFilter.frequency.value = 3400;
+      src.playbackRate.value = 1.0;
 
       const voiceGain = this.ctx.createGain();
-      voiceGain.gain.value = 1.55;
+      voiceGain.gain.value = 1.45;
 
-      src.connect(warmthFilter);
-      warmthFilter.connect(voiceGain);
+      src.connect(voiceGain);
       voiceGain.connect(this.sfxGain);
       src.start(this.ctx.currentTime);
       return;
@@ -552,17 +546,16 @@ export class AudioManager {
 
     if (typeof Audio !== 'undefined') {
       const el = new Audio(MAGHRIB_VOICE_URL);
-      el.playbackRate = 0.88;
       el.volume = Math.min(1, Math.max(0, this.masterVolume * this.sfxVolume));
       void el
         .play()
         .catch(() =>
-          this.speakFallback('Sudah sudahlah tu main, dah nak maghrib ni.', 0.88, 0.82)
+          this.speakFallback('Dah, dahlah tu, dah nak maghrib ni.', 0.94, 0.95)
         );
       return;
     }
 
-    this.speakFallback('Sudah sudahlah tu main, dah nak maghrib ni.', 0.88, 0.82);
+    this.speakFallback('Dah, dahlah tu, dah nak maghrib ni.', 0.94, 0.95);
   }
 
   private speakFallback(text: string, rate: number, pitch: number): void {
