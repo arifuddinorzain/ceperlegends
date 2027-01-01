@@ -137,6 +137,13 @@ export class UIManager {
     }
   }
 
+  public isFullscreenModalOpen(): boolean {
+    return (
+      !this.modalEl.classList.contains('hidden') &&
+      Boolean(this.modalEl.querySelector('.modal-card'))
+    );
+  }
+
   private registerWebsiteVisit(): void {
     const STORAGE_KEY = 'ceper_global_visits_cache_v1';
     try {
@@ -721,10 +728,10 @@ export class UIManager {
     });
   }
 
-  private getHudMusicIconSvg(enabled: boolean): string {
+  private getHudMusicIconSvg(enabled: boolean, size = 18): string {
     if (enabled) {
       return `
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M11 5L6.5 9H3.5C2.9 9 2.5 9.4 2.5 10V14C2.5 14.6 2.9 15 3.5 15H6.5L11 19V5Z" fill="currentColor" fill-opacity="0.18"/>
           <path d="M15.4 8.6A5 5 0 0 1 15.4 15.4"/>
           <path d="M18.6 5.8A9 9 0 0 1 18.6 18.2"/>
@@ -732,7 +739,7 @@ export class UIManager {
       `;
     }
     return `
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M11 5L6.5 9H3.5C2.9 9 2.5 9.4 2.5 10V14C2.5 14.6 2.9 15 3.5 15H6.5L11 19V5Z" fill="currentColor" fill-opacity="0.12"/>
         <path d="M16 9.5L21 14.5" stroke="#fda4af"/>
         <path d="M21 9.5L16 14.5" stroke="#fda4af"/>
@@ -750,8 +757,9 @@ export class UIManager {
     }
     const menuBtn = this.menuEl?.querySelector('#menu-music-toggle') as HTMLButtonElement | null;
     if (menuBtn) {
-      menuBtn.textContent = enabled ? '🎵' : '🔇';
+      menuBtn.innerHTML = this.getHudMusicIconSvg(enabled, 21);
       menuBtn.classList.toggle('muted', !enabled);
+      menuBtn.title = enabled ? 'Tutup Muzik Latar' : 'Buka Muzik Latar';
     }
   }
 
@@ -766,8 +774,7 @@ export class UIManager {
     this.menuEl.innerHTML = `
       <div class="menu-topbar">
         <div class="menu-topbar-left">
-          <button id="menu-music-toggle" class="btn-music-icon ${this.audio.musicEnabled ? '' : 'muted'}" title="Muzik Latar Tradisional">${this.audio.musicEnabled ? '🎵' : '🔇'
-      }</button>
+          <button id="menu-music-toggle" class="btn-music-icon ${this.audio.musicEnabled ? '' : 'muted'}" title="${this.audio.musicEnabled ? 'Tutup Muzik Latar' : 'Buka Muzik Latar'}" aria-label="Muzik Latar">${this.getHudMusicIconSvg(this.audio.musicEnabled, 21)}</button>
           <button id="menu-daily-reward" class="btn-daily-topbar ${dailyState.canClaimToday ? 'has-claimable' : ''}" title="Ganjaran Harian" aria-label="Ganjaran Harian">
             <span class="daily-topbar-icon" aria-hidden="true">
               <svg width="36" height="36" viewBox="0 0 28 28" fill="none">
@@ -1894,6 +1901,13 @@ export class UIManager {
     const playerCapThumb = getCapThumbnailUrl(getCapSkin(this.game.progress.selectedSkinId));
     const bgUrl = this.renderTournamentMapArtwork();
 
+    // Ensure parchment, arena thumbs, and opponent portraits are warm & decoded without blocking open
+    void this.preloadImageAsset('/assets/parchment-note.png');
+    for (const st of TOURNAMENT_STAGES) {
+      void this.preloadImageAsset(this.renderOpponentPortrait(st.stage));
+      void this.preloadImageAsset(this.renderArenaThumbnail(st.arenaId));
+    }
+
     this.modalEl.classList.remove('hidden');
     this.modalEl.innerHTML = `
       <div class="modal-card modal-card-tournament">
@@ -2016,75 +2030,118 @@ export class UIManager {
       </div>
     `;
 
-    const renderStageDetail = () => {
+    const panel = this.modalEl.querySelector('#tourn-detail-panel')!;
+    panel.innerHTML = `
+      <div class="tourn-badge-row">
+        <span id="tourn-stage-pill" class="tourn-stage-pill"></span>
+        <span id="tourn-stars-summary" class="tourn-stars-summary"></span>
+      </div>
+      <h3 id="tourn-stage-name" class="tourn-stage-name"></h3>
+
+      <div class="tourn-arena-preview">
+        <img id="tourn-arena-bg" class="tourn-arena-bg" src="" alt="" decoding="async" />
+        <div class="tourn-arena-overlay"></div>
+        <img id="tourn-opponent-portrait" class="tourn-opponent-portrait" src="" alt="" decoding="async" />
+        <span id="tourn-arena-label" class="tourn-arena-label"></span>
+      </div>
+
+      <div class="tourn-paper-note">
+        <img class="tourn-paper-bg" src="/assets/parchment-note.png" alt="" aria-hidden="true" decoding="async" />
+        <div class="tourn-paper-pin" aria-hidden="true"></div>
+        <div class="tourn-paper-rows">
+          <div class="tourn-paper-row">
+            <span class="tourn-paper-key">Lawan</span>
+            <strong id="tourn-val-opponent" class="tourn-paper-val"></strong>
+          </div>
+          <div class="tourn-paper-row">
+            <span class="tourn-paper-key">Pusingan</span>
+            <strong id="tourn-val-rounds" class="tourn-paper-val"></strong>
+          </div>
+          <div class="tourn-paper-row">
+            <span class="tourn-paper-key">Ganjaran</span>
+            <strong id="tourn-val-reward" class="tourn-paper-val tourn-reward-label"></strong>
+          </div>
+          <div class="tourn-paper-row">
+            <span class="tourn-paper-key">Kelebihan</span>
+            <strong id="tourn-val-perk" class="tourn-paper-val"></strong>
+          </div>
+        </div>
+      </div>
+
+      <button id="tourn-start" class="btn-trad btn-trad-primary" style="width:100%;justify-content:center;margin-top:auto;">
+        <span id="tourn-start-label"></span>
+      </button>
+    `;
+
+    const stagePillEl = panel.querySelector('#tourn-stage-pill') as HTMLElement;
+    const starsSummaryEl = panel.querySelector('#tourn-stars-summary') as HTMLElement;
+    const stageNameEl = panel.querySelector('#tourn-stage-name') as HTMLElement;
+    const arenaBgEl = panel.querySelector('#tourn-arena-bg') as HTMLImageElement;
+    const oppPortraitEl = panel.querySelector('#tourn-opponent-portrait') as HTMLImageElement;
+    const arenaLabelEl = panel.querySelector('#tourn-arena-label') as HTMLElement;
+    const valOpponentEl = panel.querySelector('#tourn-val-opponent') as HTMLElement;
+    const valRoundsEl = panel.querySelector('#tourn-val-rounds') as HTMLElement;
+    const valRewardEl = panel.querySelector('#tourn-val-reward') as HTMLElement;
+    const valPerkEl = panel.querySelector('#tourn-val-perk') as HTMLElement;
+    const startBtnEl = panel.querySelector('#tourn-start') as HTMLButtonElement;
+    const startLabelEl = panel.querySelector('#tourn-start-label') as HTMLElement;
+
+    const updateStageDetail = () => {
       const stageCfg = getTournamentStage(this.selectedTournamentStage);
       const isStageUnlocked = stageCfg.stage <= unlockedMax;
       const stars = this.game.progress.tournamentStars[stageCfg.stage] ?? 0;
       const effectiveReward = getEffectiveTournamentRewardType(stageCfg, this.game.progress);
       const arena = getArena(stageCfg.arenaId);
-      const panel = this.modalEl.querySelector('#tourn-detail-panel')!;
-      panel.innerHTML = `
-        <div class="tourn-badge-row">
-          <span class="tourn-stage-pill">TAHAP ${stageCfg.stage} / ${TOURNAMENT_STAGES.length}</span>
-          <span class="tourn-stars-summary">${[1, 2, 3]
-          .map((n) => `<span class="${n <= stars ? 'lit' : ''}">★</span>`)
-          .join('')}</span>
-        </div>
-        <h3 class="tourn-stage-name">${stageCfg.name}</h3>
+      const arenaThumbUrl = this.renderArenaThumbnail(stageCfg.arenaId);
+      const oppPortraitUrl = this.renderOpponentPortrait(stageCfg.stage);
 
-        <div class="tourn-arena-preview">
-          <img class="tourn-arena-bg" src="${this.renderArenaThumbnail(stageCfg.arenaId)}" alt="${arena.name}" />
-          <div class="tourn-arena-overlay"></div>
-          <img class="tourn-opponent-portrait" src="${this.renderOpponentPortrait(stageCfg.stage)}" alt="${stageCfg.opponentName}" />
-          <span class="tourn-arena-label">🏟 ${arena.name}</span>
-        </div>
+      stagePillEl.textContent = `TAHAP ${stageCfg.stage} / ${TOURNAMENT_STAGES.length}`;
+      starsSummaryEl.innerHTML = [1, 2, 3]
+        .map((n) => `<span class="${n <= stars ? 'lit' : ''}">★</span>`)
+        .join('');
+      stageNameEl.textContent = stageCfg.name;
 
-        <div class="tourn-paper-note">
-          <img class="tourn-paper-bg" src="/assets/parchment-note.png" alt="" aria-hidden="true" />
-          <div class="tourn-paper-pin" aria-hidden="true"></div>
-          <div class="tourn-paper-rows">
-            <div class="tourn-paper-row">
-              <span class="tourn-paper-key">Lawan</span>
-              <strong class="tourn-paper-val">${stageCfg.opponentName}</strong>
-            </div>
-            <div class="tourn-paper-row">
-              <span class="tourn-paper-key">Pusingan</span>
-              <strong class="tourn-paper-val">${stageCfg.rounds} Pusingan</strong>
-            </div>
-            <div class="tourn-paper-row">
-              <span class="tourn-paper-key">Ganjaran</span>
-              <strong class="tourn-paper-val tourn-reward-label reward-text-${effectiveReward}">${this.getRewardDetailHtml(effectiveReward, stageCfg.rewardCoins)}</strong>
-            </div>
-            <div class="tourn-paper-row">
-              <span class="tourn-paper-key">Kelebihan</span>
-              <strong class="tourn-paper-val ${stageCfg.stage === 8 ? 'is-toxic-perk' : 'is-no-perk'}">${stageCfg.stage === 8 ? 'Lendir Hijau' : 'Tiada'}</strong>
-            </div>
-          </div>
-        </div>
+      if (arenaBgEl.getAttribute('src') !== arenaThumbUrl) {
+        arenaBgEl.src = arenaThumbUrl;
+      }
+      arenaBgEl.alt = arena.name;
 
-        ${
-          isStageUnlocked
-            ? `<button id="tourn-start" class="btn-trad btn-trad-primary" style="width:100%;justify-content:center;margin-top:auto;">
-                <span>▶ Cabar Tahap ${stageCfg.stage}</span>
-              </button>`
-            : `<button id="tourn-start" class="btn-trad is-stage-locked" disabled style="width:100%;justify-content:center;margin-top:auto;" title="Habiskan Tahap ${stageCfg.stage - 1} dahulu untuk buka">
-                <span>🔒 Terkunci</span>
-              </button>`
-        }
-      `;
+      if (oppPortraitEl.getAttribute('src') !== oppPortraitUrl) {
+        oppPortraitEl.src = oppPortraitUrl;
+      }
+      oppPortraitEl.alt = stageCfg.opponentName;
 
-      panel.querySelector('#tourn-start')!.addEventListener('click', () => {
-        if (!isStageUnlocked) {
-          this.audio.playKnockout(false);
-          return;
-        }
-        this.audio.playUiClick();
-        this.selectedMode = 'vs_tournament';
-        this.showTournamentVsIntro(stageCfg.stage);
-      });
+      arenaLabelEl.textContent = `🏟 ${arena.name}`;
+      valOpponentEl.textContent = stageCfg.opponentName;
+      valRoundsEl.textContent = `${stageCfg.rounds} Pusingan`;
+      valRewardEl.className = `tourn-paper-val tourn-reward-label reward-text-${effectiveReward}`;
+      valRewardEl.innerHTML = this.getRewardDetailHtml(effectiveReward, stageCfg.rewardCoins);
+      valPerkEl.className = `tourn-paper-val ${stageCfg.stage === 8 ? 'is-toxic-perk' : 'is-no-perk'}`;
+      valPerkEl.textContent = stageCfg.stage === 8 ? 'Lendir Hijau' : 'Tiada';
+
+      startBtnEl.classList.toggle('btn-trad-primary', isStageUnlocked);
+      startBtnEl.classList.toggle('is-stage-locked', !isStageUnlocked);
+      startBtnEl.disabled = !isStageUnlocked;
+      startBtnEl.title = isStageUnlocked
+        ? ''
+        : `Habiskan Tahap ${stageCfg.stage - 1} dahulu untuk buka`;
+      startLabelEl.textContent = isStageUnlocked
+        ? `▶ Cabar Tahap ${stageCfg.stage}`
+        : '🔒 Terkunci';
     };
 
-    renderStageDetail();
+    startBtnEl.addEventListener('click', () => {
+      const stageCfg = getTournamentStage(this.selectedTournamentStage);
+      if (stageCfg.stage > unlockedMax) {
+        this.audio.playKnockout(false);
+        return;
+      }
+      this.audio.playUiClick();
+      this.selectedMode = 'vs_tournament';
+      this.showTournamentVsIntro(stageCfg.stage);
+    });
+
+    updateStageDetail();
 
     this.modalEl.querySelector('#tourn-back')!.addEventListener('click', () => {
       this.audio.playUiClick();
@@ -2102,16 +2159,17 @@ export class UIManager {
       gateBtn.classList.add('is-locked-shake');
     });
 
-    const nodeEls = Array.from(this.modalEl.querySelectorAll('[data-stage]'));
-    nodeEls.forEach((btn) => {
+    let activeNodeEl = this.modalEl.querySelector('[data-stage].selected') as HTMLElement | null;
+    this.modalEl.querySelectorAll<HTMLElement>('[data-stage]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const num = Number(btn.getAttribute('data-stage'));
+        const num = Number(btn.dataset.stage);
+        if (this.selectedTournamentStage === num && activeNodeEl === btn) return;
         this.audio.playUiClick();
         this.selectedTournamentStage = num;
-        nodeEls.forEach((n) =>
-          n.classList.toggle('selected', Number(n.getAttribute('data-stage')) === num)
-        );
-        renderStageDetail();
+        activeNodeEl?.classList.remove('selected');
+        btn.classList.add('selected');
+        activeNodeEl = btn;
+        updateStageDetail();
       });
     });
   }

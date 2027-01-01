@@ -88,34 +88,45 @@ body,
 .btn-music-icon {
   width: 44px;
   height: 44px;
+  padding: 0;
   border-radius: 50%;
-  border: 2px solid #d97706;
-  background: linear-gradient(180deg, #6b3b18 0%, #321605 100%);
-  color: #fde047;
-  font-size: 1.2rem;
+  border: 1.5px solid rgba(217, 119, 6, 0.75);
+  background: linear-gradient(180deg, rgba(69, 36, 13, 0.94) 0%, rgba(28, 16, 10, 0.95) 100%);
+  color: #fef3c7;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   box-shadow:
-    0 4px 0 #1e0c02,
-    0 8px 18px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(254, 240, 138, 0.35);
-  transition: transform 0.12s ease, border-color 0.16s ease, box-shadow 0.12s ease;
+    0 3px 0 #1c0c04,
+    0 8px 18px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(254, 240, 138, 0.3);
+  transition: transform 0.12s ease, border-color 0.16s ease, box-shadow 0.12s ease, filter 0.16s ease;
+}
+
+.btn-music-icon svg {
+  display: block;
+  flex-shrink: 0;
 }
 
 .btn-music-icon:hover {
   transform: translateY(-2px);
   border-color: #fde047;
+  filter: brightness(1.1);
+  box-shadow:
+    0 5px 0 #1c0c04,
+    0 10px 22px rgba(217, 119, 6, 0.32),
+    inset 0 1px 0 rgba(254, 240, 138, 0.45);
 }
 
 .btn-music-icon:active {
   transform: translateY(2px);
-  box-shadow: 0 2px 0 #1e0c02;
+  box-shadow: 0 1px 0 #1c0c04;
 }
 
 .btn-music-icon.muted {
-  opacity: 0.72;
+  opacity: 0.78;
   border-color: #78350f;
 }
 
@@ -1485,7 +1496,14 @@ body,
   flex-direction: column;
   align-items: center;
   z-index: 2;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
   transition: transform 0.16s ease, filter 0.2s ease;
+}
+
+.story-node > * {
+  pointer-events: none;
 }
 
 .story-node:hover {
@@ -4375,6 +4393,49 @@ body,
 
   .modal-backdrop {
     background: rgba(12, 8, 5, 0.78);
+  }
+
+  /* Tournament Map touch & mobile/tablet GPU optimization */
+  .tournament-map-wrap {
+    filter: none;
+  }
+
+  .tournament-map-bg,
+  .tourn-frontier-barrier-svg,
+  .tourn-opponent-portrait,
+  .tourn-paper-bg,
+  .story-stars span,
+  .story-stars span.lit,
+  .story-roof {
+    filter: none;
+  }
+
+  .story-node {
+    transition: none;
+  }
+
+  .story-node:hover,
+  .story-node.locked:hover {
+    transform: translate(-50%, -50%);
+  }
+
+  .story-node.locked {
+    filter: none;
+    opacity: 0.76;
+  }
+
+  .story-node.locked.selected {
+    filter: none;
+    opacity: 1;
+  }
+
+  .story-node.frontier .story-hut {
+    animation: none;
+    box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.42), 0 6px 14px rgba(0, 0, 0, 0.55);
+  }
+
+  .story-reward-badge.reward-secret {
+    animation: none;
   }
 }
 

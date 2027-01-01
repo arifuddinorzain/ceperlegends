@@ -233,8 +233,10 @@ async function bootstrap(): Promise<void> {
     const dt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
 
-    gameMgr.update(dt);
-    renderer.render(scene, cameraCtrl.camera);
+    if (gameMgr.state !== 'IDLE' || !uiMgr.isFullscreenModalOpen()) {
+      gameMgr.update(dt);
+      renderer.render(scene, cameraCtrl.camera);
+    }
     requestAnimationFrame(animate);
   }
   requestAnimationFrame(animate);
