@@ -1,0 +1,277 @@
+import { FlickParameters, SurfacePhysicsConfig } from '../types/game';
+import { CAP_RADIUS } from './BottleCapGeometry';
+
+export interface PointXZ {
+  x: number;
+  z: number;
+}
+
+export interface BossHandPlacement {
+  x: number;
+  z: number;
+  rotY: number;
+  twoHands: boolean;
+}
+
+export interface BossTurnPlan {
+  kind: 'hand_bank' | 'songket' | 'direct';
+  willMissOrGarip: boolean;
+  handPlacement?: BossHandPlacement;
+  shotParams: FlickParameters;
+}
+
+export interface BossPlanInput {
+  shooterPos: PointXZ;
+  targetPos: PointXZ;
+  otherCaps: PointXZ[];
+  surface: SurfacePhysicsConfig;
+  arenaRadius: number;
+  handWallThick: number;
+  inMenimpangPhase: boolean;
+  isJambanShot: boolean;
+  validateHandPlacement: (x: number, z: number, rotY: number) => boolean;
+  rng?: () => number;
+}
+
+function pointToSegmentDist(p: PointXZ, a: PointXZ, b: PointXZ): { dist: number; t: number } {
+  const vx = b.x - a.x;
+  const vz = b.z - a.z;
+  const lenSq = vx * vx + vz * vz;
+  if (lenSq < 1e-6) {
+    return { dist: Math.hypot(p.x - a.x, p.z - a.z), t: 0 };
+  }
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.z - a.z) * vz) / lenSq));
+  const px = a.x + vx * t;
+  const pz = a.z + vz * t;
+  return { dist: Math.hypot(p.x - px, p.z - pz), t };
+}
+
+function minSegmentClearance(a: PointXZ, b: PointXZ, obstacles: PointXZ[]): number {
+  let minD = Infinity;
+  for (const obs of obstacles) {
+    const { dist, t } = pointToSegmentDist(obs, a, b);
+    if (t > 0.04 && t < 0.96 && dist < minD) {
+      minD = dist;
+    }
+  }
+  return minD;
+}
+
+function computeShotPower(
+  dist: number,
+  surface: SurfacePhysicsConfig,
+  inMenimpangPhase: boolean,
+  overshootBias = 0.9
+): number {
+  const dragFactor =
+    0.55 + surface.linearDamping * 0.72 + surface.rollingResistance * 0.45;
+  return Math.min(
+    0.96,
+    Math.max(0.16, ((dist + (inMenimpangPhase ? 0.05 : overshootBias)) * dragFactor) / 14.5)
+  );
+}
+
+/**
+ * Plans Stage 8 Boss ("Raja Ceper Nusantara") tactical shots:
+ * skillfully uses Hand Barrier bank shots & Songket lob shots to strike the target,
+ * while retaining a ~50% realistic chance of Garip or missing/hitting the wrong cap.
+ */
+export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
+  const rng = input.rng ?? Math.random;
+  const {
+    shooterPos: s,
+    targetPos: t,
+    otherCaps,
+    surface,
+    arenaRadius,
+    handWallThick,
+    inMenimpangPhase,
+    isJambanShot,
+    validateHandPlacement,
+  } = input;
+
+  const dx = t.x - s.x;
+  const dz = t.z - s.z;
+  const directDist = Math.hypot(dx, dz) || 0.1;
+  const ux = dx / directDist;
+  const uz = dz / directDist;
+  // Perpendicular unit vector to S -> T
+  const nx = -uz;
+  const nz = ux;
+
+  const willMissOrGarip = rng() < 0.5;
+  const directClearance = minSegmentClearance(s, t, otherCaps);
+  const corridorBlocked = directClearance < CAP_RADIUS * 2.7;
+
+  // Evaluate best single-hand specular bank placement beside the S -> T corridor
+  let bestBank: {
+    placement: BossHandPlacement;
+    hitPt: PointXZ;
+    clearance: number;
+    bankDist: number;
+  } | null = null;
+
+  if (!inMenimpangPhase && !isJambanShot && directDist >= 0.9) {
+    const rotY = Math.atan2(ux, uz);
+    // Slightly ahead of midpoint (~0.48) compensates for 0.88 hand restitution vs tangential speed
+    const midPt: PointXZ = {
+      x: s.x + dx * 0.48,
+      z: s.z + dz * 0.48,
+    };
+    const backOffset = CAP_RADIUS + handWallThick * 0.5;
+
+    for (const side of [-1, 1] as const) {
+      for (const lateral of [0.92, 1.22, 1.52]) {
+        const hitPt: PointXZ = {
+          x: midPt.x + nx * side * lateral,
+          z: midPt.z + nz * side * lateral,
+        };
+        if (Math.hypot(hitPt.x, hitPt.z) > arenaRadius * 0.9) continue;
+
+        const wallX = hitPt.x + nx * side * backOffset;
+        const wallZ = hitPt.z + nz * side * backOffset;
+        if (!validateHandPlacement(wallX, wallZ, rotY)) continue;
+
+        const c1 = minSegmentClearance(s, hitPt, otherCaps);
+        const c2 = minSegmentClearance(hitPt, t, otherCaps);
+        const minC = Math.min(c1, c2);
+        const bankDist =
+          Math.hypot(hitPt.x - s.x, hitPt.z - s.z) +
+          Math.hypot(t.x - hitPt.x, t.z - hitPt.z);
+
+        if (!bestBank || minC > bestBank.clearance) {
+          bestBank = {
+            placement: { x: wallX, z: wallZ, rotY, twoHands: false },
+            hitPt,
+            clearance: minC,
+            bankDist,
+          };
+        }
+      }
+    }
+  }
+
+  // Decide tactic: Boss heavily favors Songket & Hand Bank skills
+  let kind: BossTurnPlan['kind'] = 'direct';
+  const bankHasClearLane = Boolean(bestBank && bestBank.clearance >= CAP_RADIUS * 2.15);
+
+  if (inMenimpangPhase || isJambanShot) {
+    kind = 'songket';
+  } else if (bestBank && (bankHasClearLane ? rng() < 0.52 : rng() < 0.25)) {
+    kind = 'hand_bank';
+  } else if (corridorBlocked || rng() < 0.68) {
+    kind = 'songket';
+  }
+
+  if (kind === 'hand_bank' && bestBank) {
+    const aimDx = bestBank.hitPt.x - s.x;
+    const aimDz = bestBank.hitPt.z - s.z;
+    const baseAngle = Math.atan2(aimDz, aimDx);
+    const errAngle = willMissOrGarip
+      ? (rng() < 0.5 ? -1 : 1) * (0.12 + rng() * 0.14)
+      : (rng() - 0.5) * 0.016;
+    const finalAngle = baseAngle + errAngle;
+    const power = computeShotPower(
+      bestBank.bankDist * 1.12,
+      surface,
+      false,
+      willMissOrGarip ? 1.25 : 0.95
+    );
+
+    return {
+      kind: 'hand_bank',
+      willMissOrGarip,
+      handPlacement: bestBank.placement,
+      shotParams: {
+        directionX: Math.cos(finalAngle),
+        directionZ: Math.sin(finalAngle),
+        power,
+        elevation: 0.045,
+        spin: 0,
+      },
+    };
+  }
+
+  if (kind === 'songket') {
+    const baseAngle = Math.atan2(dz, dx);
+    // Inaccurate 50% branch: either clips a bystander cap (Garip / salah sasaran) or drifts wide
+    let finalAngle = baseAngle + (rng() - 0.5) * 0.018;
+    let elevation = inMenimpangPhase
+      ? (22 * Math.PI) / 180
+      : isJambanShot
+        ? (23 * Math.PI) / 180
+        : 0.39; // ~22.3° Songket lob matching player Songket (~0.40 rad)
+    let power = computeShotPower(directDist, surface, inMenimpangPhase, 0.85);
+
+    if (willMissOrGarip) {
+      const nearestBystander = findClosestBystanderNearLine(s, t, otherCaps);
+      if (nearestBystander && rng() < 0.55) {
+        // Shoot toward/across a bystander cap (or lob too low over blocker) to risk Garip/wrong hit
+        finalAngle = Math.atan2(nearestBystander.z - s.z, nearestBystander.x - s.x) + (rng() - 0.5) * 0.04;
+        if (corridorBlocked && !inMenimpangPhase) {
+          elevation = 0.08;
+        }
+      } else {
+        finalAngle = baseAngle + (rng() < 0.5 ? -1 : 1) * (0.12 + rng() * 0.13);
+        power = Math.min(0.96, power * (rng() < 0.5 ? 0.82 : 1.18));
+      }
+    }
+
+    return {
+      kind: 'songket',
+      willMissOrGarip,
+      shotParams: {
+        directionX: Math.cos(finalAngle),
+        directionZ: Math.sin(finalAngle),
+        power,
+        elevation,
+        spin: 0,
+      },
+    };
+  }
+
+  // Direct shot (with 50% lethal accuracy vs 50% Garip / off-target miss)
+  const baseAngle = Math.atan2(dz, dx);
+  let finalAngle = baseAngle + (rng() - 0.5) * 0.02;
+  let power = computeShotPower(directDist, surface, false, 0.9);
+
+  if (willMissOrGarip) {
+    const nearestBystander = findClosestBystanderNearLine(s, t, otherCaps);
+    if (nearestBystander && rng() < 0.55) {
+      finalAngle = Math.atan2(nearestBystander.z - s.z, nearestBystander.x - s.x) + (rng() - 0.5) * 0.035;
+    } else {
+      finalAngle = baseAngle + (rng() < 0.5 ? -1 : 1) * (0.11 + rng() * 0.12);
+      power = Math.min(0.96, power * (rng() < 0.5 ? 0.8 : 1.18));
+    }
+  }
+
+  return {
+    kind: 'direct',
+    willMissOrGarip,
+    shotParams: {
+      directionX: Math.cos(finalAngle),
+      directionZ: Math.sin(finalAngle),
+      power,
+      elevation: 0.05,
+      spin: 0,
+    },
+  };
+}
+
+function findClosestBystanderNearLine(
+  s: PointXZ,
+  t: PointXZ,
+  otherCaps: PointXZ[]
+): PointXZ | null {
+  let best: PointXZ | null = null;
+  let bestDist = Infinity;
+  for (const cap of otherCaps) {
+    const { dist, t: segT } = pointToSegmentDist(cap, s, t);
+    if (segT > 0.08 && segT < 1.05 && dist < bestDist) {
+      bestDist = dist;
+      best = cap;
+    }
+  }
+  return bestDist < 2.2 ? best : null;
+}
+

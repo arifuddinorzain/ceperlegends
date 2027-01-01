@@ -81,6 +81,7 @@ export class UIManager {
   private powerFillEl!: HTMLElement;
   private powerTextEl!: HTMLElement;
   private oppTurnPillEl!: HTMLElement;
+  private toxicPillEl!: HTMLElement;
   private controlsHintEl!: HTMLElement;
   private ctrlPadEl!: HTMLElement;
   private shotLowBtnEl!: HTMLButtonElement;
@@ -571,6 +572,7 @@ export class UIManager {
 
           <div class="power-hud" style="margin:0 auto;">
             <div id="hud-opp-turn-pill" class="hud-opp-turn-pill hidden">⏳ GILIRAN LAWAN</div>
+            <div id="hud-toxic-pill" class="hud-toxic-pill hidden">☣ CEPER TOKSIK AKTIF • ELAK LENDIR HIJAU!</div>
             <div id="hud-power-track" class="power-bar-track hidden">
               <div id="hud-power-fill" class="power-bar-fill"></div>
             </div>
@@ -601,6 +603,7 @@ export class UIManager {
     this.powerFillEl = this.root.querySelector('#hud-power-fill')!;
     this.powerTextEl = this.root.querySelector('#hud-power-text')!;
     this.oppTurnPillEl = this.root.querySelector('#hud-opp-turn-pill')!;
+    this.toxicPillEl = this.root.querySelector('#hud-toxic-pill')!;
     this.controlsHintEl = this.root.querySelector('#hud-controls-hint')!;
     this.ctrlPadEl = this.root.querySelector('#hud-ctrl-pad')!;
     this.shotLowBtnEl = this.root.querySelector('#btn-shot-bawah')!;
@@ -4603,6 +4606,9 @@ export class UIManager {
     if (showOnlineWait) {
       this.oppTurnPillEl.textContent = `⏳ GILIRAN LAWAN`;
     }
+
+    const showToxic = Boolean(hud.toxicActive) && hud.isPlayerTurn;
+    this.toxicPillEl.classList.toggle('hidden', !showToxic);
 
     // Shooting buttons & power meter only appear when active human player can shoot
     const canHumanPlay = hud.isPlayerTurn;

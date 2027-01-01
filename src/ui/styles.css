@@ -3764,6 +3764,23 @@ body,
   animation: onlineTurnPulse 1.5s ease-in-out infinite;
 }
 
+.hud-toxic-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 16px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(74, 222, 128, 0.85);
+  background: linear-gradient(180deg, rgba(21, 128, 61, 0.92) 0%, rgba(5, 46, 22, 0.96) 100%);
+  color: #bbf7d0;
+  font-size: 0.78rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.58), 0 0 16px rgba(34, 197, 94, 0.45);
+  animation: onlineTurnPulse 1.3s ease-in-out infinite;
+}
+
 @keyframes onlineTurnPulse {
   0%, 100% {
     transform: translateY(0);

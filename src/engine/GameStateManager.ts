@@ -43,6 +43,8 @@ import { CeperPhysics, CollisionEventInfo } from './CeperPhysics';
 import { CeperCap, CeperController } from './CeperController';
 import { TargetSelectionManager } from './TargetSelectionManager';
 import { MenimpangDetector } from './MenimpangDetector';
+import { BossTurnPlan, planBossStage8Turn } from './BossAiPlanner';
+import { ToxicSlimeController } from './ToxicSlimeController';
 import { ScoringManager } from './ScoringManager';
 import { EnvironmentManager } from './EnvironmentManager';
 import { ShootingController } from './ShootingController';
@@ -75,6 +77,7 @@ export class GameStateManager {
   private handCtrl: HandBarrierController;
   private menimbangCtrl: MenimbangController;
   private menuShowcase: MenuShowcaseManager;
+  private toxicCtrl: ToxicSlimeController;
 
   public state: GameState = 'IDLE';
   private prePauseState: GameState = 'SHOOTING';
@@ -95,6 +98,7 @@ export class GameStateManager {
 
   private retriesLeft = 2;
   private stateTimer = 0;
+  private pendingAiPlan: BossTurnPlan | null = null;
   private simElapsed = 0;
   private pulseTime = 0;
   private bannerBM: string | null = null;
@@ -182,6 +186,7 @@ export class GameStateManager {
     this.handCtrl = handCtrl;
     this.menimbangCtrl = menimbangCtrl;
     this.menuShowcase = new MenuShowcaseManager(this.ceperCtrl, this.handCtrl, this.cameraCtrl);
+    this.toxicCtrl = new ToxicSlimeController(this.particles.getScene());
     this.onHudUpdate = onHudUpdate;
     this.onMatchEnd = onMatchEnd;
 
@@ -802,6 +807,8 @@ export class GameStateManager {
     this.shootCtrl.suppressLeftClick = false;
     this.handCtrl.clearHand();
     this.menimbangCtrl.reset();
+    this.toxicCtrl.clear();
+    this.pendingAiPlan = null;
     this.pendingMenimbang = false;
     this.menimbangEarnedThisRound = 0;
     this.shootCtrl.setState(false, null, this.arena.surface);
@@ -890,6 +897,8 @@ export class GameStateManager {
     this.ceperCtrl.updatePairVisuals(null, null, null, null);
     this.handCtrl.clearHand();
     this.menimbangCtrl.reset();
+    this.toxicCtrl.clear();
+    this.pendingAiPlan = null;
     this.pendingMenimbang = false;
     this.menimbangEarnedThisRound = 0;
     this.isPlacingHand = false;
@@ -1329,6 +1338,10 @@ export class GameStateManager {
     this.cameraCtrl.setMode('tactical');
 
     if (this.isHumanControl()) {
+      const activatedToxicNow = this.maybeActivateBossToxicForPlayerTurn(
+        activeShooter,
+        targetCap ?? null
+      );
       this.shootCtrl.setState(
         true,
         activeShooter,
@@ -1336,13 +1349,17 @@ export class GameStateManager {
         this.getSelectableShooterCaps()
       );
       this.setBanner(
-        customBanner ??
-          `${this.getCurrentTurnNameBM()}: Tembak ${this.targetMgr.currentTarget?.label ?? ''}`,
-        2.2
+        activatedToxicNow
+          ? '☣ BOS AKTIFKAN CEPER TOKSIK! ELAK LENDIR HIJAU!'
+          : customBanner ??
+              `${this.getCurrentTurnNameBM()}: Tembak ${this.targetMgr.currentTarget?.label ?? ''}`,
+        activatedToxicNow ? 2.8 : 2.2
       );
     } else {
+      this.toxicCtrl.clear();
       this.handCtrl.clearHand();
       this.isPlacingHand = false;
+      this.pendingAiPlan = null;
       this.shootCtrl.suppressLeftClick = false;
       this.shootCtrl.setState(false, null, this.arena.surface);
       this.setBanner(customBanner ?? `GILIRAN ${this.getOpponentUpper()} MEMBIDIK...`, 1.8);
@@ -1407,16 +1424,27 @@ export class GameStateManager {
     this.audio.setBattleIntensity(0.84);
 
     if (this.isHumanControl()) {
+      const activatedToxicNow = this.maybeActivateBossToxicForPlayerTurn(
+        activeShooter,
+        menimpangTarget
+      );
       this.shootCtrl.setState(
         true,
         activeShooter,
         this.arena.surface,
         this.getSelectableShooterCaps()
       );
-      this.setBanner('FASA MENIMPANG! Jentik ceper supaya bertindih', 3.0);
+      this.setBanner(
+        activatedToxicNow
+          ? '☣ BOS AKTIFKAN CEPER TOKSIK! ELAK LENDIR HIJAU!'
+          : 'FASA MENIMPANG! Jentik ceper supaya bertindih',
+        3.0
+      );
     } else {
+      this.toxicCtrl.clear();
       this.handCtrl.clearHand();
       this.isPlacingHand = false;
+      this.pendingAiPlan = null;
       this.shootCtrl.suppressLeftClick = false;
       this.shootCtrl.setState(false, null, this.arena.surface);
       this.setBanner(`${this.getOpponentUpper()} CUBA MENIMPANG!`, 1.8);
@@ -1496,12 +1524,109 @@ export class GameStateManager {
     this.emitHud();
   }
 
+  private maybeActivateBossToxicForPlayerTurn(
+    shooter: CeperCap,
+    target: CeperCap | null
+  ): boolean {
+    if (
+      this.mode !== 'vs_tournament' ||
+      this.activeTournamentStage !== 8 ||
+      !this.isPlayerTurn ||
+      this.toxicCtrl.isActiveForTurn() ||
+      !target
+    ) {
+      return false;
+    }
+
+    const sp = shooter.body.translation();
+    const tp = target.body.translation();
+    const others = this.ceperCtrl.caps
+      .filter((c) => !c.stored && !c.discarded && c.id !== shooter.id && c.id !== target.id)
+      .map((c) => {
+        const p = c.body.translation();
+        return { x: p.x, z: p.z };
+      });
+
+    this.toxicCtrl.activateForPlayerTurn(
+      { x: sp.x, z: sp.z },
+      { x: tp.x, z: tp.z },
+      others,
+      this.arena.arenaRadius
+    );
+    this.audio.playKnockout(false);
+    return true;
+  }
+
   private executeAIShot(): void {
     const shooter = this.getActiveShooterCap();
     const target = this.inMenimpangPhase
       ? this.targetMgr.menimpangTarget
       : this.targetMgr.currentTarget;
     if (!shooter || !target) return;
+
+    if (this.pendingAiPlan) {
+      const plan = this.pendingAiPlan;
+      this.pendingAiPlan = null;
+      this.executeShot(shooter, plan.shotParams);
+      return;
+    }
+
+    if (this.mode === 'vs_tournament' && this.activeTournamentStage === 8) {
+      const sp = shooter.body.translation();
+      const tp = target.body.translation();
+      const otherCaps = this.ceperCtrl.caps
+        .filter((c) => !c.stored && !c.discarded && c.id !== shooter.id && c.id !== target.id)
+        .map((c) => {
+          const p = c.body.translation();
+          return { x: p.x, z: p.z };
+        });
+
+      const plan = planBossStage8Turn({
+        shooterPos: { x: sp.x, z: sp.z },
+        targetPos: { x: tp.x, z: tp.z },
+        otherCaps,
+        surface: this.arena.surface,
+        arenaRadius: this.arena.arenaRadius,
+        handWallThick: this.handCtrl.wallThick,
+        inMenimpangPhase: this.inMenimpangPhase,
+        isJambanShot: this.targetMgr.pairs.length === 1,
+        validateHandPlacement: (x, z, rotY) =>
+          this.handCtrl.validatePlacement(
+            x,
+            z,
+            rotY,
+            false,
+            this.ceperCtrl.caps,
+            this.arena.arenaRadius
+          ).valid,
+      });
+
+      if (plan.kind === 'hand_bank' && plan.handPlacement) {
+        this.pendingAiPlan = plan;
+        this.handCtrl.commitPlacement(
+          plan.handPlacement.x,
+          plan.handPlacement.z,
+          plan.handPlacement.rotY,
+          plan.handPlacement.twoHands
+        );
+        this.audio.playUiClick();
+        this.setBanner(`${this.getOpponentUpper()} MELETAK TANGAN! (PANTULAN)`, 1.5);
+        this.stateTimer = 0.72;
+        this.emitHud();
+        return;
+      }
+
+      if (plan.kind === 'songket') {
+        this.pendingAiPlan = plan;
+        this.setBanner(`${this.getOpponentUpper()} GUNA SONGKET!`, 1.2);
+        this.stateTimer = 0.45;
+        this.emitHud();
+        return;
+      }
+
+      this.executeShot(shooter, plan.shotParams);
+      return;
+    }
 
     const sp = shooter.body.translation();
     const tp = target.body.translation();
@@ -2018,6 +2143,7 @@ export class GameStateManager {
     }
 
     this.updateLagendaFlames(dt);
+    this.toxicCtrl.updateVisuals(dt);
     this.particles.update(dt);
     this.cameraCtrl.update(dt);
     this.envMgr.update(dt);
@@ -2267,6 +2393,15 @@ export class GameStateManager {
         this.pulseTime,
         this.arena.surface
       );
+      const toxicRes = this.toxicCtrl.stepCaps(
+        this.ceperCtrl.caps,
+        dt * this.physics.timeScale,
+        this.particles
+      );
+      if (toxicRes.enteredCaps.length > 0) {
+        this.audio.playGroundImpact('sand', 0.85);
+        this.setBanner('☣ CEPER TERKENA LENDIR TOKSIK! (LAMBAT & HILANG KAWALAN)', 2.1);
+      }
       this.audio.updateScrape(fastestGroundedSpeed, this.arena.surface.acoustic);
 
       if (fastestMovingCap) {
@@ -2745,6 +2880,7 @@ export class GameStateManager {
     if (isTurnBasedMode && this.scoring.rules.missRule === 'switch_turn') {
       // Switch turn and restart the 5-cap selection from scratch for the new player/computer
       this.isPlayerTurn = !this.isPlayerTurn;
+      if (!this.isPlayerTurn) this.toxicCtrl.clear();
       this.retriesLeft = this.scoring.rules.maxRetriesPerTurn;
       this.handCtrl.clearHand();
       this.isPlacingHand = false;
@@ -2770,6 +2906,7 @@ export class GameStateManager {
     if (this.retriesLeft <= 0) {
       if (isTurnBasedMode) {
         this.isPlayerTurn = !this.isPlayerTurn;
+        if (!this.isPlayerTurn) this.toxicCtrl.clear();
         this.retriesLeft = this.scoring.rules.maxRetriesPerTurn;
         this.handCtrl.clearHand();
         this.ceperCtrl.updatePairVisuals(null, null, null, null);
@@ -2911,6 +3048,7 @@ export class GameStateManager {
 
   private enterNextRound(): void {
     this.menimbangCtrl.reset();
+    this.toxicCtrl.clear();
     const stageCfg =
       this.mode === 'vs_tournament' ? getTournamentStage(this.activeTournamentStage) : null;
     const maxRounds =
@@ -2940,6 +3078,7 @@ export class GameStateManager {
   private finishMatchEnd(fromRemoteMatchEnd = false): void {
     if (this.state === 'GAME_OVER') return;
     this.menimbangCtrl.reset();
+    this.toxicCtrl.clear();
     const stageCfg =
       this.mode === 'vs_tournament' ? getTournamentStage(this.activeTournamentStage) : null;
     const isCompetitive =
@@ -3221,6 +3360,7 @@ export class GameStateManager {
       menimbangEarnedPoints: this.menimbangEarnedThisRound,
       menimbangMeterValue: this.menimbangCtrl.meterValue,
       menimbangMeterInGreen: this.menimbangCtrl.isMeterInGreen(),
+      toxicActive: this.toxicCtrl.isActiveForTurn(),
     });
   }
 }

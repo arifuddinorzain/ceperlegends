@@ -15,6 +15,7 @@ interface Particle {
 
 export class ParticleSystem {
   private readonly maxParticles = 240;
+  private scene: THREE.Scene;
   private mesh: THREE.InstancedMesh;
   private particles: Particle[] = [];
   private cursor = 0;
@@ -22,6 +23,7 @@ export class ParticleSystem {
   private workColor = new THREE.Color();
 
   constructor(scene: THREE.Scene) {
+    this.scene = scene;
     const geo = new THREE.OctahedronGeometry(0.035, 0);
     const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     this.mesh = new THREE.InstancedMesh(geo, mat, this.maxParticles);
@@ -48,6 +50,10 @@ export class ParticleSystem {
     }
 
     scene.add(this.mesh);
+  }
+
+  public getScene(): THREE.Scene {
+    return this.scene;
   }
 
   public emitBurst(

@@ -37,7 +37,7 @@ export class HandBarrierController {
 
   // Hand wall physical dimensions
   private readonly wallLen = 2.4;
-  private readonly wallThick = 0.24;
+  public readonly wallThick = 0.24;
   private readonly wallHeight = 0.72;
   private readonly corridorHalfWidth = CAP_RADIUS * 1.75; // wide enough for cap to glide cleanly
 

@@ -24,6 +24,8 @@ import { HandBarrierController } from '../engine/HandBarrierController';
 import { MENIMBANG_HAND_Y, MenimbangController } from '../engine/MenimbangController';
 import { CeperCap, CeperController } from '../engine/CeperController';
 import { evaluateGaripCollision } from '../engine/GaripRule';
+import { planBossStage8Turn } from '../engine/BossAiPlanner';
+import { ToxicSlimeController } from '../engine/ToxicSlimeController';
 import { MenuShowcaseManager } from '../engine/MenuShowcaseManager';
 import { CameraController } from '../engine/CameraController';
 import { ParticleSystem } from '../engine/ParticleSystem';
@@ -40,6 +42,7 @@ import {
 import { ARENAS, getArena, pickRandomOnlineArenaId } from '../data/environments';
 import {
   CAP_SKINS,
+  getCapSkin,
   getCollectionSetSkins,
   getHighestValueOwnedSkinId,
   ONLINE_EXCLUSIVE_SKIN,
@@ -2160,6 +2163,199 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
     }
     expect(picked.size).toBe(ARENAS.length);
     expect(ARENAS.some((a) => a.id === pickRandomOnlineArenaId(() => 0.9999))).toBe(true);
+  });
+
+  it('Stage 8 Boss AI uses Songket and Hand Bank shots with ~50% Garip/miss risk', async () => {
+    const arena = getArena('sekolah'); // Stage 8 arena
+    const physics = new CeperPhysics();
+    await physics.init(arena.surface, arena.arenaRadius + 1.0);
+    const scene = new THREE.Scene();
+    const ceperCtrl = new CeperController(scene, physics);
+    const handCtrl = new HandBarrierController(scene, physics);
+    const skin = getCapSkin('championship_gold');
+
+    const shooter = ceperCtrl.spawnCap({
+      role: 'ai',
+      label: 'Bos Shooter',
+      skin,
+      position: [-1.4, CAP_HEIGHT * 0.5 + 0.005, 1.5],
+      surface: arena.surface,
+    });
+    const target = ceperCtrl.spawnCap({
+      role: 'target',
+      label: 'Sasaran',
+      skin,
+      position: [1.4, CAP_HEIGHT * 0.5 + 0.005, -1.2],
+      surface: arena.surface,
+    });
+    const blocker = ceperCtrl.spawnCap({
+      role: 'target',
+      label: 'Penghalang',
+      skin,
+      position: [0.0, CAP_HEIGHT * 0.5 + 0.005, 0.15],
+      surface: arena.surface,
+    });
+
+    // 1. Verify ~50% accurate vs 50% risky distribution & use of both Songket and Hand Bank
+    let accurateCount = 0;
+    let handBankCount = 0;
+    let songketCount = 0;
+    let seed = 42;
+    const seededRng = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    for (let i = 0; i < 120; i++) {
+      const plan = planBossStage8Turn({
+        shooterPos: { x: -1.4, z: 1.5 },
+        targetPos: { x: 1.4, z: -1.2 },
+        otherCaps: [{ x: 0.0, z: 0.15 }],
+        surface: arena.surface,
+        arenaRadius: arena.arenaRadius,
+        handWallThick: handCtrl.wallThick,
+        inMenimpangPhase: false,
+        isJambanShot: false,
+        validateHandPlacement: (x, z, rotY) =>
+          handCtrl.validatePlacement(x, z, rotY, false, ceperCtrl.caps, arena.arenaRadius).valid,
+        rng: seededRng,
+      });
+      if (!plan.willMissOrGarip) accurateCount++;
+      if (plan.kind === 'hand_bank') handBankCount++;
+      if (plan.kind === 'songket') songketCount++;
+    }
+
+    expect(accurateCount).toBeGreaterThan(40);
+    expect(accurateCount).toBeLessThan(80);
+    expect(handBankCount).toBeGreaterThan(15);
+    expect(songketCount).toBeGreaterThan(15);
+
+    // 2. Verify a lethal Hand Bank plan physically bounces off the Hand barrier and strikes the Target cap
+    const seq = [0.72, 0.15, 0.5]; // !willMissOrGarip (>=0.5), hand_bank (<0.52), zero jitter (0.5)
+    let seqIdx = 0;
+    const bankPlan = planBossStage8Turn({
+      shooterPos: { x: -1.4, z: 1.5 },
+      targetPos: { x: 1.4, z: -1.2 },
+      otherCaps: [{ x: 0.0, z: 0.15 }],
+      surface: arena.surface,
+      arenaRadius: arena.arenaRadius,
+      handWallThick: handCtrl.wallThick,
+      inMenimpangPhase: false,
+      isJambanShot: false,
+      validateHandPlacement: (x, z, rotY) =>
+        handCtrl.validatePlacement(x, z, rotY, false, ceperCtrl.caps, arena.arenaRadius).valid,
+      rng: () => seq[seqIdx++ % seq.length],
+    });
+    expect(bankPlan.kind).toBe('hand_bank');
+    expect(bankPlan.handPlacement).toBeDefined();
+    handCtrl.commitPlacement(
+      bankPlan.handPlacement!.x,
+      bankPlan.handPlacement!.z,
+      bankPlan.handPlacement!.rotY,
+      false
+    );
+    ceperCtrl.flickCap(shooter, bankPlan.shotParams);
+
+    let hitHand = false;
+    let hitTarget = false;
+    for (let step = 0; step < 300; step++) {
+      physics.step(1 / 60, (ev) => {
+        if (
+          (ev.a.id === shooter.id && ev.b.kind === 'hand') ||
+          (ev.b.id === shooter.id && ev.a.kind === 'hand')
+        ) {
+          hitHand = true;
+        }
+        if (
+          (ev.a.id === shooter.id && ev.b.id === target.id) ||
+          (ev.b.id === shooter.id && ev.a.id === target.id)
+        ) {
+          hitTarget = true;
+        }
+      });
+      if (hitTarget) break;
+    }
+
+    expect(hitHand).toBe(true);
+    expect(hitTarget).toBe(true);
+    expect(blocker.id).toBeTruthy();
+  });
+
+  it('activates Stage 8 Boss Toxic Ceper slime pools on player turn that slow caps, disturb control, and leave persistent green slime trails', async () => {
+    const arena = getArena('sekolah');
+    const physics = new CeperPhysics();
+    await physics.init(arena.surface, arena.arenaRadius + 1.0);
+    const scene = new THREE.Scene();
+    const ceperCtrl = new CeperController(scene, physics);
+    const skin = getCapSkin('classic_wave');
+
+    // Control cap on clean floor vs Toxic cap sliding through green slime
+    const cleanCap = ceperCtrl.spawnCap({
+      role: 'player',
+      label: 'Clean',
+      skin,
+      position: [-2.0, CAP_HEIGHT * 0.5 + 0.005, -2.5],
+      surface: arena.surface,
+    });
+    const toxicCap = ceperCtrl.spawnCap({
+      role: 'player',
+      label: 'Toxic',
+      skin,
+      position: [-2.0, CAP_HEIGHT * 0.5 + 0.005, 0.0],
+      surface: arena.surface,
+    });
+
+    const toxicCtrl = new ToxicSlimeController(scene);
+    toxicCtrl.activateForPlayerTurn(
+      { x: -2.0, z: 0.0 },
+      { x: 2.0, z: 0.0 },
+      [],
+      arena.arenaRadius,
+      () => 0.5
+    );
+    expect(toxicCtrl.isActiveForTurn()).toBe(true);
+    expect(toxicCtrl.getPools().length).toBe(3);
+
+    // Place a guaranteed direct green pool right in toxicCap's lane at x = -0.8, z = 0
+    toxicCtrl.addPool(-0.8, 0.0, 0.7, false);
+    const initialPools = toxicCtrl.getPools().length;
+
+    const flick = {
+      directionX: 1,
+      directionZ: 0,
+      power: 0.78,
+      elevation: 0.04,
+      spin: 0,
+    };
+    ceperCtrl.flickCap(cleanCap, flick);
+    ceperCtrl.flickCap(toxicCap, flick);
+
+    let enteredCount = 0;
+    let sawPersistentCoat = false;
+    for (let i = 0; i < 150; i++) {
+      physics.step(1 / 60, () => {});
+      const res = toxicCtrl.stepCaps([toxicCap], 1 / 60);
+      enteredCount += res.enteredCaps.length;
+      if (toxicCtrl.getCoatedRemaining(toxicCap.id) > 0) {
+        sawPersistentCoat = true;
+      }
+    }
+
+    const cleanDist = cleanCap.body.translation().x - -2.0;
+    const toxicDist = toxicCap.body.translation().x - -2.0;
+    const toxicLateralDrift = Math.abs(toxicCap.body.translation().z);
+    const trailPools = toxicCtrl.getPools().filter((p) => p.isTrail);
+
+    expect(enteredCount).toBe(1);
+    expect(sawPersistentCoat).toBe(true);
+    expect(toxicDist).toBeLessThan(cleanDist * 0.75); // slowed down significantly
+    expect(toxicLateralDrift).toBeGreaterThan(0.01); // lost straight-line control
+    expect(toxicCtrl.getPools().length).toBeGreaterThan(initialPools);
+    expect(trailPools.length).toBeGreaterThan(0); // left persistent green slime trails
+
+    toxicCtrl.clear();
+    expect(toxicCtrl.isActiveForTurn()).toBe(false);
+    expect(toxicCtrl.getPools().length).toBe(0);
   });
 });
 

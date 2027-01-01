@@ -337,4 +337,5 @@ export interface CeperHUDState {
   menimbangEarnedPoints: number;
   menimbangMeterValue: number;
   menimbangMeterInGreen: boolean;
+  toxicActive?: boolean;
 }
