@@ -99,6 +99,7 @@ export class GameStateManager {
   private retriesLeft = 2;
   private stateTimer = 0;
   private pendingAiPlan: BossTurnPlan | null = null;
+  private maghribSpokenThisMatch = false;
   private simElapsed = 0;
   private pulseTime = 0;
   private bannerBM: string | null = null;
@@ -809,6 +810,7 @@ export class GameStateManager {
     this.menimbangCtrl.reset();
     this.toxicCtrl.clear();
     this.pendingAiPlan = null;
+    this.maghribSpokenThisMatch = false;
     this.pendingMenimbang = false;
     this.menimbangEarnedThisRound = 0;
     this.shootCtrl.setState(false, null, this.arena.surface);
@@ -857,6 +859,7 @@ export class GameStateManager {
     this.menuShowcase.reset();
     this.mode = mode;
     this.practiceVariant = practiceVariant;
+    this.maghribSpokenThisMatch = false;
     this.scoring.resetMatch();
 
     if (mode === 'vs_tournament') {
@@ -899,6 +902,7 @@ export class GameStateManager {
     this.menimbangCtrl.reset();
     this.toxicCtrl.clear();
     this.pendingAiPlan = null;
+    this.maghribSpokenThisMatch = false;
     this.pendingMenimbang = false;
     this.menimbangEarnedThisRound = 0;
     this.isPlacingHand = false;
@@ -1342,6 +1346,7 @@ export class GameStateManager {
         activeShooter,
         targetCap ?? null
       );
+      const playedMaghribNow = this.maybePlayKampungMaghribVoice();
       this.shootCtrl.setState(
         true,
         activeShooter,
@@ -1351,9 +1356,11 @@ export class GameStateManager {
       this.setBanner(
         activatedToxicNow
           ? '☣ BOS AKTIFKAN CEPER TOKSIK! ELAK LENDIR HIJAU!'
-          : customBanner ??
-              `${this.getCurrentTurnNameBM()}: Tembak ${this.targetMgr.currentTarget?.label ?? ''}`,
-        activatedToxicNow ? 2.8 : 2.2
+          : playedMaghribNow
+            ? '👵 "Sudah-sudahlah tu main, dah nak maghrib ni..."'
+            : customBanner ??
+                `${this.getCurrentTurnNameBM()}: Tembak ${this.targetMgr.currentTarget?.label ?? ''}`,
+        activatedToxicNow || playedMaghribNow ? 3.2 : 2.2
       );
     } else {
       this.toxicCtrl.clear();
@@ -1428,6 +1435,7 @@ export class GameStateManager {
         activeShooter,
         menimpangTarget
       );
+      const playedMaghribNow = this.maybePlayKampungMaghribVoice();
       this.shootCtrl.setState(
         true,
         activeShooter,
@@ -1437,8 +1445,10 @@ export class GameStateManager {
       this.setBanner(
         activatedToxicNow
           ? '☣ BOS AKTIFKAN CEPER TOKSIK! ELAK LENDIR HIJAU!'
-          : 'FASA MENIMPANG! Jentik ceper supaya bertindih',
-        3.0
+          : playedMaghribNow
+            ? '👵 "Sudah-sudahlah tu main, dah nak maghrib ni..."'
+            : 'FASA MENIMPANG! Jentik ceper supaya bertindih',
+        3.2
       );
     } else {
       this.toxicCtrl.clear();
@@ -1522,6 +1532,20 @@ export class GameStateManager {
     this.audio.setBattleIntensity(this.inMenimpangPhase ? 0.94 : 0.65);
     this.cameraCtrl.setMode('tracking');
     this.emitHud();
+  }
+
+  private maybePlayKampungMaghribVoice(): boolean {
+    if (
+      this.arena.id === 'kampung' &&
+      this.scoring.round === 2 &&
+      this.isHumanControl() &&
+      !this.maghribSpokenThisMatch
+    ) {
+      this.maghribSpokenThisMatch = true;
+      this.audio.playMaghribVoice();
+      return true;
+    }
+    return false;
   }
 
   private maybeActivateBossToxicForPlayerTurn(

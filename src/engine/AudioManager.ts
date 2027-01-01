@@ -3,6 +3,7 @@ import { isMobileDevice } from '../utils/device';
 
 export const BGM_TRACK_URL = './audio/war-anthem.mp3';
 export const GARIP_VOICE_URL = './audio/garip.mp3';
+export const MAGHRIB_VOICE_URL = './audio/maghrib.mp3';
 
 export class AudioManager {
   private ctx: AudioContext | null = null;
@@ -16,6 +17,8 @@ export class AudioManager {
   private noiseBuffer: AudioBuffer | null = null;
   private garipBuffer: AudioBuffer | null = null;
   private garipLoading = false;
+  private maghribBuffer: AudioBuffer | null = null;
+  private maghribLoading = false;
 
   private masterVolume = 0.8;
   private sfxVolume = 0.85;
@@ -35,6 +38,10 @@ export class AudioManager {
 
   public getGaripVoiceUrl(): string {
     return GARIP_VOICE_URL;
+  }
+
+  public getMaghribVoiceUrl(): string {
+    return MAGHRIB_VOICE_URL;
   }
 
   public unlock(): void {
@@ -59,8 +66,14 @@ export class AudioManager {
       this.setupScrapeLoop();
       this.setupBgmPlayer();
       void this.preloadGaripVoice();
-    } else if (!this.garipBuffer && !this.garipLoading) {
-      void this.preloadGaripVoice();
+      void this.preloadMaghribVoice();
+    } else {
+      if (!this.garipBuffer && !this.garipLoading) {
+        void this.preloadGaripVoice();
+      }
+      if (!this.maghribBuffer && !this.maghribLoading) {
+        void this.preloadMaghribVoice();
+      }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -432,18 +445,37 @@ export class AudioManager {
     osc.stop(now + 0.09);
   }
 
+  private async preloadVoiceClip(url: string): Promise<AudioBuffer | null> {
+    if (!this.ctx || typeof fetch === 'undefined') return null;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const arr = await res.arrayBuffer();
+      return await this.ctx.decodeAudioData(arr);
+    } catch {
+      return null;
+    }
+  }
+
   private async preloadGaripVoice(): Promise<void> {
-    if (!this.ctx || this.garipBuffer || this.garipLoading || typeof fetch === 'undefined') return;
+    if (!this.ctx || this.garipBuffer || this.garipLoading) return;
     this.garipLoading = true;
     try {
-      const res = await fetch(GARIP_VOICE_URL);
-      if (!res.ok) return;
-      const arr = await res.arrayBuffer();
-      this.garipBuffer = await this.ctx.decodeAudioData(arr);
-    } catch {
-      // Fallback to HTMLAudioElement or SpeechSynthesis if decode fails
+      const decoded = await this.preloadVoiceClip(GARIP_VOICE_URL);
+      if (decoded) this.garipBuffer = decoded;
     } finally {
       this.garipLoading = false;
+    }
+  }
+
+  private async preloadMaghribVoice(): Promise<void> {
+    if (!this.ctx || this.maghribBuffer || this.maghribLoading) return;
+    this.maghribLoading = true;
+    try {
+      const decoded = await this.preloadVoiceClip(MAGHRIB_VOICE_URL);
+      if (decoded) this.maghribBuffer = decoded;
+    } finally {
+      this.maghribLoading = false;
     }
   }
 
@@ -484,20 +516,62 @@ export class AudioManager {
     if (typeof Audio !== 'undefined') {
       const el = new Audio(GARIP_VOICE_URL);
       el.volume = Math.min(1, Math.max(0, this.masterVolume * this.sfxVolume));
-      void el.play().catch(() => this.speakGaripFallback());
+      void el.play().catch(() => this.speakFallback('Garip!', 1.08, 1.05));
       return;
     }
 
-    this.speakGaripFallback();
+    this.speakFallback('Garip!', 1.08, 1.05);
   }
 
-  private speakGaripFallback(): void {
+  /**
+   * Plays an elderly kampung mother's call ("Sudah-sudahlah tu main, dah nak maghrib ni.")
+   * when playing round 2 on Halaman Rumah Kampung.
+   */
+  public playMaghribVoice(): void {
+    this.unlock();
+
+    if (this.ctx && this.sfxGain && this.maghribBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.maghribBuffer;
+      // Gently lower pitch & tempo for a warm elderly Malay female cadence
+      src.playbackRate.value = 0.88;
+
+      const warmthFilter = this.ctx.createBiquadFilter();
+      warmthFilter.type = 'lowpass';
+      warmthFilter.frequency.value = 3400;
+
+      const voiceGain = this.ctx.createGain();
+      voiceGain.gain.value = 1.55;
+
+      src.connect(warmthFilter);
+      warmthFilter.connect(voiceGain);
+      voiceGain.connect(this.sfxGain);
+      src.start(this.ctx.currentTime);
+      return;
+    }
+
+    if (typeof Audio !== 'undefined') {
+      const el = new Audio(MAGHRIB_VOICE_URL);
+      el.playbackRate = 0.88;
+      el.volume = Math.min(1, Math.max(0, this.masterVolume * this.sfxVolume));
+      void el
+        .play()
+        .catch(() =>
+          this.speakFallback('Sudah sudahlah tu main, dah nak maghrib ni.', 0.88, 0.82)
+        );
+      return;
+    }
+
+    this.speakFallback('Sudah sudahlah tu main, dah nak maghrib ni.', 0.88, 0.82);
+  }
+
+  private speakFallback(text: string, rate: number, pitch: number): void {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
-      const utter = new SpeechSynthesisUtterance('Garip!');
+      const utter = new SpeechSynthesisUtterance(text);
       utter.lang = 'ms-MY';
-      utter.rate = 1.08;
-      utter.pitch = 1.05;
+      utter.rate = rate;
+      utter.pitch = pitch;
       utter.volume = Math.min(1, Math.max(0, this.masterVolume * this.sfxVolume));
       window.speechSynthesis.speak(utter);
     } catch {

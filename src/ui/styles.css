@@ -2244,7 +2244,7 @@ body,
   position: relative;
   z-index: 2;
   flex-shrink: 0;
-  padding: 22px 24px 16px;
+  padding: 18px 24px 14px;
 }
 
 .tourn-paper-bg {
@@ -2278,7 +2278,7 @@ body,
   z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .tourn-paper-row {
@@ -2286,7 +2286,7 @@ body,
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  min-height: 24px;
+  min-height: 22px;
   white-space: nowrap;
   font-family: Georgia, 'Times New Roman', serif;
   font-size: 0.92rem;
@@ -2309,6 +2309,15 @@ body,
   color: #1c0b01;
   font-weight: 900;
   font-size: 0.96rem;
+}
+
+.tourn-paper-val.is-no-perk {
+  color: #6b4c35;
+  font-weight: 700;
+}
+
+.tourn-paper-val.is-toxic-perk {
+  color: #15803d;
 }
 
 .end-stars-row {
@@ -6164,6 +6173,12 @@ body.is-touch-hud .ctrl-pad {
 body.is-touch-hud .aim-cancel-slot {
   transform-origin: bottom right;
   transform: scale(calc(var(--hud-touch-scale, 1.52) * 0.94));
+}
+
+body.is-touch-hud .online-chat-dock {
+  right: max(18px, env(safe-area-inset-right));
+  transform-origin: center right;
+  transform: translateY(-50%) scale(calc(var(--hud-touch-scale, 1.52) * 0.92));
 }
 
 body.is-touch-hud .hand-bar-trad {

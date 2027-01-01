@@ -2054,6 +2054,10 @@ export class UIManager {
               <span class="tourn-paper-key">Ganjaran</span>
               <strong class="tourn-paper-val tourn-reward-label reward-text-${effectiveReward}">${this.getRewardDetailHtml(effectiveReward, stageCfg.rewardCoins)}</strong>
             </div>
+            <div class="tourn-paper-row">
+              <span class="tourn-paper-key">Kelebihan</span>
+              <strong class="tourn-paper-val ${stageCfg.stage === 8 ? 'is-toxic-perk' : 'is-no-perk'}">${stageCfg.stage === 8 ? 'Lendir Hijau' : 'Tiada'}</strong>
+            </div>
           </div>
         </div>
 

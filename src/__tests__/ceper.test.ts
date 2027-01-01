@@ -1167,7 +1167,9 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
     const audio = new AudioManager();
     expect(audio.getBgmTrackUrl()).toBe('./audio/war-anthem.mp3');
     expect(audio.getGaripVoiceUrl()).toBe('./audio/garip.mp3');
+    expect(audio.getMaghribVoiceUrl()).toBe('./audio/maghrib.mp3');
     expect(() => audio.playGarip()).not.toThrow();
+    expect(() => audio.playMaghribVoice()).not.toThrow();
 
     audio.setBattleIntensity(0.8);
     expect(audio.getBattleIntensity()).toBe(0.8);
