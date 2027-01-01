@@ -25,6 +25,7 @@ import { CameraController } from '../engine/CameraController';
 import { AudioManager } from '../engine/AudioManager';
 import { OnlineMatchController } from '../engine/OnlineMatchController';
 import { isMobileDevice, mapClientPointToHost } from '../utils/device';
+import { trackGameEvent } from '../utils/analytics';
 import { showNewCap3dShowcase } from './CapInspectShowcase';
 import {
   ArenaId,
@@ -1097,6 +1098,7 @@ export class UIManager {
             url: shareUrl,
             files: [shareFile],
           });
+          trackGameEvent('share_game', { method: 'web_share_file' });
           return;
         } catch (err) {
           if ((err as { name?: string })?.name === 'AbortError') return;
@@ -1106,6 +1108,7 @@ export class UIManager {
               text: `${shareText} ${shareUrl}`,
               files: [shareFile],
             });
+            trackGameEvent('share_game', { method: 'web_share_file_text' });
             return;
           } catch (err2) {
             if ((err2 as { name?: string })?.name === 'AbortError') return;
@@ -1121,6 +1124,7 @@ export class UIManager {
     } catch {
       // Ignore clipboard permission denials
     }
+    trackGameEvent('share_game', { method: 'share_modal' });
     this.openShareModal(shot, shareUrl, shareTitle, shareText);
   }
 
@@ -2977,9 +2981,14 @@ export class UIManager {
         const id = btn.getAttribute('data-unlock')!;
         if (this.game.unlockSkin(id)) {
           this.audio.playKnockout(true);
+          const unlockedSkin = getCapSkin(id);
+          trackGameEvent('skin_unlock', {
+            skin_id: unlockedSkin.id,
+            rarity: unlockedSkin.rarity,
+          });
           this.renderCollectionGrid();
           showNewCap3dShowcase({
-            skin: getCapSkin(id),
+            skin: unlockedSkin,
             host: this.root,
             onClose: () => this.audio.playUiClick(),
           });

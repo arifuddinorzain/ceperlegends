@@ -25,6 +25,7 @@ import { MENIMBANG_HAND_Y, MenimbangController } from '../engine/MenimbangContro
 import { CeperCap, CeperController } from '../engine/CeperController';
 import { evaluateGaripCollision } from '../engine/GaripRule';
 import { getSmartAiMissChance, getSmartAiPlanConfig, planBossStage8Turn } from '../engine/BossAiPlanner';
+import { GA_MEASUREMENT_ID, trackGameEvent } from '../utils/analytics';
 import { ToxicSlimeController } from '../engine/ToxicSlimeController';
 import { MenuShowcaseManager } from '../engine/MenuShowcaseManager';
 import { CameraController } from '../engine/CameraController';
@@ -2552,6 +2553,11 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
     expect(missRate).toBeLessThan(0.16);
     expect(sawSongket).toBe(true);
     expect(sawHandBank).toBe(true);
+  });
+
+  it('exposes GA4 Measurement ID G-E8D1ZJ7Y4S and tracks gameplay events safely', () => {
+    expect(GA_MEASUREMENT_ID).toBe('G-E8D1ZJ7Y4S');
+    expect(() => trackGameEvent('match_start', { mode: 'vs_online', tournament_stage: undefined })).not.toThrow();
   });
 });
 

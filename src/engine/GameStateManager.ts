@@ -40,6 +40,7 @@ import {
 } from '../data/dailyReward';
 import { redeemPromoCode, RedeemCodeResult } from '../data/redeemCodes';
 import { CeperPhysics, CollisionEventInfo } from './CeperPhysics';
+import { trackGameEvent } from '../utils/analytics';
 import { CeperCap, CeperController } from './CeperController';
 import { TargetSelectionManager } from './TargetSelectionManager';
 import { MenimpangDetector } from './MenimpangDetector';
@@ -892,6 +893,12 @@ export class GameStateManager {
 
     this.setupRound();
     this.flushPendingOnlinePackets();
+    trackGameEvent('match_start', {
+      mode,
+      arena_id: this.arena.id,
+      tournament_stage: mode === 'vs_tournament' ? this.activeTournamentStage : undefined,
+      online_sub_mode: mode === 'vs_online' ? this.onlineSession?.subMode : undefined,
+    });
   }
 
   private setupRound(): void {
@@ -3224,6 +3231,14 @@ export class GameStateManager {
       opponentName: stageCfg?.opponentName,
       starsEarned,
       nextStageUnlocked,
+    });
+    trackGameEvent('match_end', {
+      mode: this.mode,
+      arena_id: this.arena.id,
+      won,
+      player_score: this.scoring.score,
+      opponent_score: this.scoring.aiScore,
+      tournament_stage: stageCfg?.stage,
     });
   }
 
