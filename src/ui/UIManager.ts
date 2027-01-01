@@ -25,6 +25,7 @@ import { CameraController } from '../engine/CameraController';
 import { AudioManager } from '../engine/AudioManager';
 import { OnlineMatchController } from '../engine/OnlineMatchController';
 import { isMobileDevice, mapClientPointToHost } from '../utils/device';
+import { showNewCap3dShowcase } from './CapInspectShowcase';
 import {
   ArenaId,
   CapSkinDefinition,
@@ -2977,6 +2978,11 @@ export class UIManager {
         if (this.game.unlockSkin(id)) {
           this.audio.playKnockout(true);
           this.renderCollectionGrid();
+          showNewCap3dShowcase({
+            skin: getCapSkin(id),
+            host: this.root,
+            onClose: () => this.audio.playUiClick(),
+          });
         } else {
           this.audio.playKnockout(false);
         }
