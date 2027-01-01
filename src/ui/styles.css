@@ -6733,6 +6733,100 @@ body.is-mobile-layout .modal-card-collection .cap-card button .gold-coin-svg {
   transform: translateY(3px);
 }
 
+/* Share Modal with Front Menu Screenshot */
+.share-modal-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.share-preview-frame {
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 2px solid rgba(250, 204, 21, 0.55);
+  background: #140b05;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.65);
+}
+
+.share-preview-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.share-preview-note {
+  margin: 0;
+  font-size: 0.88rem;
+  color: rgba(254, 243, 199, 0.88);
+  text-align: center;
+}
+
+.share-social-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px;
+}
+
+.share-social-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #ffffff;
+  text-decoration: none;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.14s ease;
+}
+
+.share-social-btn:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.08);
+}
+
+.share-social-btn.is-native {
+  background: linear-gradient(180deg, #f59e0b 0%, #b45309 100%);
+}
+
+.share-social-btn.is-wa {
+  background: linear-gradient(180deg, #22c55e 0%, #15803d 100%);
+}
+
+.share-social-btn.is-tg {
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+}
+
+.share-social-btn.is-fb {
+  background: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
+}
+
+.share-social-btn.is-x {
+  background: linear-gradient(180deg, #334155 0%, #0f172a 100%);
+}
+
+.share-utility-row {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.share-utility-row .btn-trad {
+  flex: 1 1 140px;
+  justify-content: center;
+}
+
+
 
 
 

@@ -66,6 +66,7 @@ export class UIManager {
   private pendingRematchArenaId: ArenaId | null = null;
   private rematchIntervalId: number | null = null;
   private menuNoticeTimerId: number | null = null;
+  private sceneSnapshotCapture: (() => HTMLCanvasElement | null) | null = null;
   private onlineUserCount = 1;
   private siteVisitCount = 1;
 
@@ -248,6 +249,10 @@ export class UIManager {
         this.practicePosterCache.set(k, url);
       }
     });
+  }
+
+  public setSceneSnapshotCapture(fn: () => HTMLCanvasElement | null): void {
+    this.sceneSnapshotCapture = fn;
   }
 
   public setArenaPosters(
@@ -915,27 +920,328 @@ export class UIManager {
     });
   }
 
+  private async captureFrontMenuScreenshot(): Promise<{ blob: Blob; dataUrl: string } | null> {
+    if (typeof document === 'undefined') return null;
+
+    const w = 1280;
+    const h = 720;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    // 1. Capture live 3D Kampung scene from WebGL canvas
+    const srcCanvas = this.sceneSnapshotCapture?.() ?? null;
+    if (srcCanvas && srcCanvas.width > 0 && srcCanvas.height > 0) {
+      const scale = Math.max(w / srcCanvas.width, h / srcCanvas.height);
+      const dw = srcCanvas.width * scale;
+      const dh = srcCanvas.height * scale;
+      const dx = (w - dw) * 0.5;
+      const dy = (h - dh) * 0.5;
+      ctx.drawImage(srcCanvas, dx, dy, dw, dh);
+    } else {
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+      bgGrad.addColorStop(0, '#1e1018');
+      bgGrad.addColorStop(0.5, '#7c341a');
+      bgGrad.addColorStop(1, '#261108');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // 2. Match `.menu-screen` radial & left dark legibility overlay
+    const vignette = ctx.createRadialGradient(w * 0.7, h * 0.45, 40, w * 0.55, h * 0.5, w * 0.78);
+    vignette.addColorStop(0, 'rgba(15, 23, 42, 0.12)');
+    vignette.addColorStop(0.65, 'rgba(9, 13, 22, 0.72)');
+    vignette.addColorStop(1, 'rgba(9, 13, 22, 0.88)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, w, h);
+
+    // Helper for rounded slanted menu buttons
+    const drawMenuBtn = (
+      x: number,
+      y: number,
+      bw: number,
+      bh: number,
+      label: string,
+      primary = false
+    ) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.transform(1, 0, -0.18, 1, 0, 0);
+      ctx.beginPath();
+      ctx.roundRect(0, 0, bw, bh, 8);
+      const grad = ctx.createLinearGradient(0, 0, bw, bh);
+      if (primary) {
+        grad.addColorStop(0, '#e11d48');
+        grad.addColorStop(1, '#9f1239');
+      } else {
+        grad.addColorStop(0, 'rgba(54, 30, 12, 0.94)');
+        grad.addColorStop(1, 'rgba(26, 14, 7, 0.96)');
+      }
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.strokeStyle = primary ? '#fde047' : 'rgba(217, 119, 6, 0.55)';
+      ctx.lineWidth = primary ? 2 : 1.4;
+      ctx.stroke();
+
+      ctx.fillStyle = '#fde047';
+      ctx.font = 'bold 18px "Outfit", sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('◆', 16, bh * 0.5 + 1);
+
+      ctx.fillStyle = primary ? '#ffffff' : '#fef3c7';
+      ctx.font = '800 20px "Outfit", sans-serif';
+      ctx.fillText(label, 42, bh * 0.5 + 1);
+      ctx.restore();
+    };
+
+    // 3. Top-right stats bar
+    ctx.save();
+    ctx.textAlign = 'right';
+    ctx.shadowColor = 'rgba(0,0,0,0.9)';
+    ctx.shadowBlur = 8;
+    const stats = [
+      { val: `${this.game.progress.menimpangCount}`, lbl: 'MENIMPANG', x: w - 42, col: '#fef3c7', icon: '🎯' },
+      { val: `${this.game.progress.wins}`, lbl: 'MENANG', x: w - 185, col: '#fef3c7', icon: '🏆' },
+      { val: `${this.game.progress.coins}`, lbl: 'SYILING', x: w - 315, col: '#fde047', icon: '🪙' },
+    ];
+    for (const s of stats) {
+      ctx.fillStyle = s.col;
+      ctx.font = '800 24px "Outfit", sans-serif';
+      ctx.fillText(`${s.icon} ${s.val}`, s.x, 50);
+      ctx.fillStyle = 'rgba(254, 243, 199, 0.78)';
+      ctx.font = '700 12px "Outfit", sans-serif';
+      ctx.fillText(s.lbl, s.x, 70);
+    }
+    ctx.restore();
+
+    // 4. Hero Title + Ornament + Subtitle
+    ctx.save();
+    const titleGrad = ctx.createLinearGradient(50, 95, 50, 225);
+    titleGrad.addColorStop(0, '#fef9c3');
+    titleGrad.addColorStop(0.5, '#fbbf24');
+    titleGrad.addColorStop(1, '#d97706');
+    ctx.fillStyle = titleGrad;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 4;
+    ctx.font = '900 58px "Cinzel Decorative", Georgia, serif';
+    ctx.fillText('CEPER', 48, 152);
+    ctx.fillText('LEGENDS', 48, 214);
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.6)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(48, 238);
+    ctx.lineTo(280, 238);
+    ctx.stroke();
+    ctx.fillStyle = '#fde047';
+    ctx.font = '700 14px Georgia, serif';
+    ctx.fillText('❖', 156, 242);
+
+    ctx.fillStyle = 'rgba(254, 243, 199, 0.92)';
+    ctx.font = '500 16px "Outfit", sans-serif';
+    ctx.fillText('Permainan tradisional tudung botol Malaysia.', 48, 270);
+    ctx.fillText('Jentik tepat ke sasaran dan menimpang untuk menang!', 48, 293);
+    ctx.restore();
+
+    // 5. Left navigation buttons preview
+    drawMenuBtn(56, 326, 286, 48, '▶ MULA BERMAIN', true);
+    drawMenuBtn(52, 388, 286, 46, '🎯 LATIHAN', false);
+    drawMenuBtn(48, 448, 286, 46, '🏞 PILIH ARENA', false);
+    drawMenuBtn(44, 508, 286, 46, '🧢 KOLEKSI CEPER', false);
+    drawMenuBtn(40, 568, 230, 46, '⚙ TETAPAN', false);
+    drawMenuBtn(278, 568, 54, 46, '↪', false);
+
+    // 6. Footer credit + selected cap skin
+    const skin = getCapSkin(this.game.progress.selectedSkinId);
+    ctx.save();
+    ctx.font = '600 15px "Outfit", sans-serif';
+    ctx.fillStyle = 'rgba(254, 243, 199, 0.72)';
+    ctx.fillText('Design by arif', 48, h - 28);
+    ctx.textAlign = 'right';
+    ctx.fillText(`Ceper Pilihan: ${skin.name}`, w - 42, h - 28);
+    ctx.restore();
+
+    const dataUrl = canvas.toDataURL('image/png');
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((b) => resolve(b), 'image/png');
+    });
+    if (!blob) return null;
+    return { blob, dataUrl };
+  }
+
   private async shareGameLink(): Promise<void> {
     const shareUrl = window.location.href;
-    const shareData = {
-      title: 'Ceper Legends — Permainan Tradisional Malaysia 3D',
-      text: 'Jom main Ceper Legends 3D bersama kawan!',
-      url: shareUrl,
-    };
-    try {
-      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-        await navigator.share(shareData);
-        return;
+    const shareTitle = 'Ceper Legends — Permainan Tradisional Malaysia 3D';
+    const shareText = 'Jom main Ceper Legends 3D bersama kawan!';
+    const shot = await this.captureFrontMenuScreenshot();
+    const shareFile =
+      shot && typeof File !== 'undefined'
+        ? new File([shot.blob], 'ceper-legends-menu.png', { type: 'image/png' })
+        : null;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      if (
+        shareFile &&
+        (typeof navigator.canShare !== 'function' || navigator.canShare({ files: [shareFile] }))
+      ) {
+        try {
+          await navigator.share({
+            title: shareTitle,
+            text: shareText,
+            url: shareUrl,
+            files: [shareFile],
+          });
+          return;
+        } catch (err) {
+          if ((err as { name?: string })?.name === 'AbortError') return;
+          try {
+            await navigator.share({
+              title: shareTitle,
+              text: `${shareText} ${shareUrl}`,
+              files: [shareFile],
+            });
+            return;
+          } catch (err2) {
+            if ((err2 as { name?: string })?.name === 'AbortError') return;
+          }
+        }
       }
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') return;
     }
+
+    // Fallback (Desktop or browser without Web Share file attachment):
+    // Copy URL cleanly and show the Share Modal with the captured screenshot + social media buttons
     try {
       await navigator.clipboard?.writeText(shareUrl);
-      this.showMenuNotice('Pautan permainan disalin! Kongsi dengan kawan anda.');
     } catch {
-      this.showMenuNotice('Kongsi pautan permainan ini dengan kawan anda!');
+      // Ignore clipboard permission denials
     }
+    this.openShareModal(shot, shareUrl, shareTitle, shareText);
+  }
+
+  private openShareModal(
+    shot: { blob: Blob; dataUrl: string } | null,
+    shareUrl: string,
+    shareTitle: string,
+    shareText: string
+  ): void {
+    const previewSrc = shot?.dataUrl ?? '/assets/share-menu.png';
+    const encodedUrl = encodeURIComponent(shareUrl);
+    const encodedMsg = encodeURIComponent(`${shareText} ${shareUrl}`);
+    const encodedTextOnly = encodeURIComponent(shareText);
+    const canNativeTextShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+    this.modalEl.classList.remove('hidden');
+    this.modalEl.innerHTML = `
+      <div class="modal-card modal-card-narrow share-modal-card">
+        <div class="modal-header practice-modal-header">
+          <div style="width:42px;"></div>
+          <div class="practice-title-wrap">
+            <span class="practice-title-bar"></span>
+            <h2 class="modal-title practice-modal-title">KONGSI PERMAINAN</h2>
+            <span class="practice-title-bar"></span>
+          </div>
+          <button id="modal-close" class="btn-hud btn-hud-icon modal-close-btn" title="Tutup" aria-label="Tutup">✕</button>
+        </div>
+        <div class="modal-body share-modal-body">
+          <div class="share-preview-frame">
+            <img id="share-preview-img" class="share-preview-img" src="${previewSrc}" alt="Pratonton Menu Depan Ceper Legends" />
+          </div>
+          <p class="share-preview-note" id="share-status-text">Tangkapan skrin menu depan siap dikongsi bersama pautan permainan!</p>
+
+          <div class="share-social-grid">
+            ${
+              canNativeTextShare
+                ? `<button id="share-btn-native" class="share-social-btn is-native" type="button">Kongsi Terus</button>`
+                : ''
+            }
+            <a class="share-social-btn is-wa" href="https://wa.me/?text=${encodedMsg}" target="_blank" rel="noopener noreferrer" data-social="whatsapp">WhatsApp</a>
+            <a class="share-social-btn is-tg" href="https://t.me/share/url?url=${encodedUrl}&text=${encodedTextOnly}" target="_blank" rel="noopener noreferrer" data-social="telegram">Telegram</a>
+            <a class="share-social-btn is-fb" href="https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}" target="_blank" rel="noopener noreferrer" data-social="facebook">Facebook</a>
+            <a class="share-social-btn is-x" href="https://twitter.com/intent/tweet?text=${encodedTextOnly}&url=${encodedUrl}" target="_blank" rel="noopener noreferrer" data-social="x">X / Twitter</a>
+          </div>
+
+          <div class="share-utility-row">
+            <button id="share-copy-img" class="btn-trad" type="button">🖼 Salin Gambar</button>
+            <button id="share-download-img" class="btn-trad" type="button">⬇ Muat Turun</button>
+            <button id="share-copy-link" class="btn-trad btn-trad-primary" type="button">🔗 Salin Pautan</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const statusEl = this.modalEl.querySelector('#share-status-text') as HTMLElement;
+    const copyScreenshotToClipboard = async (): Promise<boolean> => {
+      if (
+        !shot?.blob ||
+        typeof ClipboardItem === 'undefined' ||
+        typeof navigator === 'undefined' ||
+        !navigator.clipboard?.write
+      ) {
+        return false;
+      }
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': shot.blob })]);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    this.modalEl.querySelector('#modal-close')!.addEventListener('click', () => {
+      this.modalEl.classList.add('hidden');
+    });
+
+    this.modalEl.querySelector('#share-btn-native')?.addEventListener('click', async () => {
+      this.audio.playUiClick();
+      try {
+        await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
+      } catch {
+        // Ignore user abort
+      }
+    });
+
+    this.modalEl.querySelectorAll('[data-social]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        this.audio.playUiClick();
+        const copiedImg = await copyScreenshotToClipboard();
+        if (copiedImg && statusEl.isConnected) {
+          statusEl.textContent =
+            'Gambar menu depan juga disalin ke papan keratan — tampal (Ctrl+V / Paste) terus dalam mesej!';
+        }
+      });
+    });
+
+    this.modalEl.querySelector('#share-copy-img')!.addEventListener('click', async () => {
+      this.audio.playUiClick();
+      const ok = await copyScreenshotToClipboard();
+      statusEl.textContent = ok
+        ? '✓ Gambar screenshot menu depan berjaya disalin!'
+        : 'Pelayar tidak menyokong salinan gambar terus. Sila guna butang Muat Turun.';
+    });
+
+    this.modalEl.querySelector('#share-download-img')!.addEventListener('click', () => {
+      this.audio.playUiClick();
+      const a = document.createElement('a');
+      a.href = previewSrc;
+      a.download = 'ceper-legends-menu.png';
+      a.click();
+      statusEl.textContent = '✓ Gambar screenshot menu depan dimuat turun!';
+    });
+
+    this.modalEl.querySelector('#share-copy-link')!.addEventListener('click', async () => {
+      this.audio.playUiClick();
+      try {
+        await navigator.clipboard?.writeText(shareUrl);
+        statusEl.textContent = '✓ Pautan permainan disalin ke papan keratan!';
+      } catch {
+        statusEl.textContent = 'Sila salin pautan dari bar alamat pelayar anda.';
+      }
+    });
   }
 
   private renderPlayModePoster(kind: 'vs_komputer' | 'vs_tournament' | 'vs_online'): string {

@@ -118,6 +118,10 @@ async function bootstrap(): Promise<void> {
   );
 
   uiMgr = new UIManager(uiRoot, gameMgr, cameraCtrl, audio);
+  uiMgr.setSceneSnapshotCapture(() => {
+    renderer.render(scene, cameraCtrl.camera);
+    return canvas;
+  });
   if (!isMobile) {
     try {
       const { capturePlayModePosters, capturePracticePosters } =
