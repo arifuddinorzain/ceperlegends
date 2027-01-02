@@ -25,6 +25,7 @@ import { MENIMBANG_HAND_Y, MenimbangController } from '../engine/MenimbangContro
 import { CeperCap, CeperController } from '../engine/CeperController';
 import { evaluateGaripCollision } from '../engine/GaripRule';
 import { getSmartAiMissChance, getSmartAiPlanConfig, planBossStage8Turn } from '../engine/BossAiPlanner';
+import { ONLINE_CHALLENGERS, pickRandomOnlineChallenger } from '../engine/OnlineMatchController';
 import { GA_MEASUREMENT_ID, trackGameEvent } from '../utils/analytics';
 import { ToxicSlimeController } from '../engine/ToxicSlimeController';
 import { MenuShowcaseManager } from '../engine/MenuShowcaseManager';
@@ -2401,14 +2402,22 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
     expect(sawHandBank).toBe(true);
   });
 
-  it('Online matchmaking random bot uses Songket and Hand shots with 50% miss or Garip rate', () => {
+  it('Online matchmaking random bot uses Songket, Hand Bank & Hand Guard with 90% accuracy (10% miss), avoids Garip, and picks randomly from 16 distinct bots', () => {
+    expect(ONLINE_CHALLENGERS.length).toBeGreaterThanOrEqual(16);
+    expect(new Set(ONLINE_CHALLENGERS).size).toBe(ONLINE_CHALLENGERS.length);
+    const pickedBots = new Set<string>();
+    for (let i = 0; i < ONLINE_CHALLENGERS.length; i++) {
+      pickedBots.add(pickRandomOnlineChallenger(() => i / ONLINE_CHALLENGERS.length));
+    }
+    expect(pickedBots.size).toBe(ONLINE_CHALLENGERS.length);
+
     expect(
-      getSmartAiMissChance({
+      getSmartAiPlanConfig({
         mode: 'vs_online',
         activeTournamentStage: 1,
         onlineSession: { subMode: 'quick_1v1', isLiveRemote: false },
       })
-    ).toBe(0.5);
+    ).toEqual({ missOrGaripChance: 0.1, avoidGarip: true, useHandGuard: true });
     expect(
       getSmartAiMissChance({
         mode: 'vs_online',
@@ -2431,19 +2440,19 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
       })
     ).toBe(0.6);
     expect(
-      getSmartAiMissChance({
+      getSmartAiPlanConfig({
         mode: 'vs_tournament',
         activeTournamentStage: 7,
         onlineSession: null,
       })
-    ).toBe(0.6);
+    ).toEqual({ missOrGaripChance: 0, avoidGarip: true, useHandGuard: true });
     expect(
-      getSmartAiMissChance({
+      getSmartAiPlanConfig({
         mode: 'vs_tournament',
         activeTournamentStage: 8,
         onlineSession: null,
       })
-    ).toBe(0.5);
+    ).toEqual({ missOrGaripChance: 0, avoidGarip: true, useHandGuard: true });
     expect(
       getSmartAiMissChance({
         mode: 'vs_tournament',
@@ -2463,7 +2472,9 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
     let missCount = 0;
     let sawSongket = false;
     let sawHandBank = false;
-    const totalTrials = 200;
+    let sawHandGuard = false;
+    const totalTrials = 300;
+    const bystander = { x: 0.42, z: -0.18 };
 
     for (let i = 0; i < totalTrials; i++) {
       let rngState = 2027 + i * 131;
@@ -2472,30 +2483,48 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
         return rngState / 4294967296;
       };
 
+      const shooterPos = { x: -1.4, z: 1.5 };
       const plan = planBossStage8Turn({
-        shooterPos: { x: -1.4, z: 1.5 },
+        shooterPos,
         targetPos: { x: 1.4, z: -1.2 },
-        otherCaps: [{ x: 0.0, z: 0.15 }],
+        otherCaps: i % 2 === 0 ? [bystander] : [],
         surface: arena.surface,
         arenaRadius: arena.arenaRadius,
-        handWallThick: 0.032,
+        handWallThick: 0.24,
         inMenimpangPhase: false,
         isJambanShot: false,
         validateHandPlacement: () => true,
         rng: seededRng,
-        missOrGaripChance: 0.5,
+        missOrGaripChance: 0.1,
+        avoidGarip: true,
+        useHandGuard: true,
       });
 
-      if (plan.willMissOrGarip) missCount++;
+      expect(
+        plan.kind === 'songket' || plan.kind === 'hand_bank' || plan.kind === 'hand_guard'
+      ).toBe(true);
       if (plan.kind === 'songket') sawSongket = true;
       if (plan.kind === 'hand_bank') sawHandBank = true;
+      if (plan.kind === 'hand_guard') sawHandGuard = true;
+      if (plan.willMissOrGarip) {
+        missCount++;
+        if (i % 2 === 0) {
+          const toBystander = Math.atan2(bystander.z - shooterPos.z, bystander.x - shooterPos.x);
+          const shotAngle = Math.atan2(plan.shotParams.directionZ, plan.shotParams.directionX);
+          const diff = Math.abs(
+            Math.atan2(Math.sin(shotAngle - toBystander), Math.cos(shotAngle - toBystander))
+          );
+          expect(diff).toBeGreaterThan(0.08);
+        }
+      }
     }
 
     const missRate = missCount / totalTrials;
-    expect(missRate).toBeGreaterThan(0.4);
-    expect(missRate).toBeLessThan(0.62);
+    expect(missRate).toBeGreaterThan(0.05);
+    expect(missRate).toBeLessThan(0.16);
     expect(sawSongket).toBe(true);
     expect(sawHandBank).toBe(true);
+    expect(sawHandGuard).toBe(true);
   });
 
   it('Tournament Stage 5 Genius AI uses Hand Bank & Songket shots with 10% miss rate and avoids Garip', () => {
@@ -2558,6 +2587,53 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
   it('exposes GA4 Measurement ID G-E8D1ZJ7Y4S and tracks gameplay events safely', () => {
     expect(GA_MEASUREMENT_ID).toBe('G-E8D1ZJ7Y4S');
     expect(() => trackGameEvent('match_start', { mode: 'vs_online', tournament_stage: undefined })).not.toThrow();
+  });
+
+  it('Tournament Stages 7 & 8 have 100% pinpoint accuracy (0% miss, zero angular error) using Songket & target shots without Garip', () => {
+    const arena = getArena('sekolah');
+    const shooterPos = { x: -1.4, z: 1.5 };
+    const targetPos = { x: 1.4, z: -1.2 };
+    const baseAngle = Math.atan2(targetPos.z - shooterPos.z, targetPos.x - shooterPos.x);
+    let sawSongket = false;
+    let sawDirectOrGuard = false;
+
+    for (let i = 0; i < 120; i++) {
+      let rngState = 7788 + i * 199;
+      const seededRng = () => {
+        rngState = (rngState * 1664525 + 1013904223) >>> 0;
+        return rngState / 4294967296;
+      };
+
+      const plan = planBossStage8Turn({
+        shooterPos,
+        targetPos,
+        otherCaps: i % 3 === 0 ? [{ x: 0.0, z: 0.15 }] : [],
+        surface: arena.surface,
+        arenaRadius: arena.arenaRadius,
+        handWallThick: 0.24,
+        inMenimpangPhase: false,
+        isJambanShot: false,
+        validateHandPlacement: () => true,
+        rng: seededRng,
+        missOrGaripChance: 0,
+        avoidGarip: true,
+        useHandGuard: true,
+      });
+
+      expect(plan.willMissOrGarip).toBe(false);
+      if (i % 3 === 0) {
+        expect(plan.kind).toBe('songket');
+      }
+      const shotAngle = Math.atan2(plan.shotParams.directionZ, plan.shotParams.directionX);
+      const err = Math.abs(Math.atan2(Math.sin(shotAngle - baseAngle), Math.cos(shotAngle - baseAngle)));
+      expect(err).toBeLessThan(1e-6);
+
+      if (plan.kind === 'songket') sawSongket = true;
+      if (plan.kind === 'direct' || plan.kind === 'hand_guard') sawDirectOrGuard = true;
+    }
+
+    expect(sawSongket).toBe(true);
+    expect(sawDirectOrGuard).toBe(true);
   });
 });
 

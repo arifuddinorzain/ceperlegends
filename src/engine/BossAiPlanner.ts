@@ -10,6 +10,7 @@ export interface SmartAiPlanConfig {
   missOrGaripChance: number;
   songketOnly?: boolean;
   avoidGarip?: boolean;
+  useHandGuard?: boolean;
 }
 
 /**
@@ -22,8 +23,10 @@ export function getSmartAiPlanConfig(ctx: {
   onlineSession: Pick<OnlineMatchSession, 'subMode' | 'isLiveRemote'> | null;
 }): SmartAiPlanConfig | null {
   if (ctx.mode === 'vs_tournament') {
-    if (ctx.activeTournamentStage === 8) return { missOrGaripChance: 0.5 };
-    if (ctx.activeTournamentStage === 6 || ctx.activeTournamentStage === 7) {
+    if (ctx.activeTournamentStage === 7 || ctx.activeTournamentStage === 8) {
+      return { missOrGaripChance: 0, avoidGarip: true, useHandGuard: true };
+    }
+    if (ctx.activeTournamentStage === 6) {
       return { missOrGaripChance: 0.6 };
     }
     if (ctx.activeTournamentStage === 5) {
@@ -36,7 +39,7 @@ export function getSmartAiPlanConfig(ctx: {
     !ctx.onlineSession?.isLiveRemote &&
     ctx.onlineSession?.subMode !== 'vs_friends'
   ) {
-    return { missOrGaripChance: 0.5 };
+    return { missOrGaripChance: 0.1, avoidGarip: true, useHandGuard: true };
   }
   return null;
 }
@@ -66,7 +69,7 @@ export interface BossHandPlacement {
 }
 
 export interface BossTurnPlan {
-  kind: 'hand_bank' | 'songket' | 'direct';
+  kind: 'hand_bank' | 'hand_guard' | 'songket' | 'direct';
   willMissOrGarip: boolean;
   handPlacement?: BossHandPlacement;
   shotParams: FlickParameters;
@@ -86,6 +89,7 @@ export interface BossPlanInput {
   missOrGaripChance?: number;
   songketOnly?: boolean;
   avoidGarip?: boolean;
+  useHandGuard?: boolean;
 }
 
 function pointToSegmentDist(p: PointXZ, a: PointXZ, b: PointXZ): { dist: number; t: number } {
@@ -155,7 +159,8 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
   const nz = ux;
 
   const failChance = Math.min(1, Math.max(0, input.missOrGaripChance ?? 0.5));
-  const willMissOrGarip = rng() < failChance;
+  const isPinpoint = failChance <= 0;
+  const willMissOrGarip = !isPinpoint && rng() < failChance;
   const directClearance = minSegmentClearance(s, t, otherCaps);
   const corridorBlocked = directClearance < CAP_RADIUS * 2.7;
 
@@ -167,7 +172,7 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
     bankDist: number;
   } | null = null;
 
-  if (!input.songketOnly && !inMenimpangPhase && !isJambanShot && directDist >= 0.9) {
+  if (!isPinpoint && !input.songketOnly && !inMenimpangPhase && !isJambanShot && directDist >= 0.9) {
     const rotY = Math.atan2(ux, uz);
     // Slightly ahead of midpoint (~0.48) compensates for 0.88 hand restitution vs tangential speed
     const midPt: PointXZ = {
@@ -207,15 +212,53 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
     }
   }
 
-  // Decide tactic: Boss/Genius favors Hand Bank & Songket skills
+  // Evaluate optional perpendicular backstop/shield ("hadang") hand placement behind Target
+  // so overshooting caps bounce safely back onto the target instead of hitting bystanders.
+  let bestGuard: BossHandPlacement | null = null;
+  if (
+    input.useHandGuard &&
+    !input.songketOnly &&
+    !inMenimpangPhase &&
+    !isJambanShot &&
+    !corridorBlocked
+  ) {
+    const guardRotY = Math.atan2(nx, nz);
+    const baseOffset = CAP_RADIUS + handWallThick * 0.5 + 0.16;
+    for (const extraDist of [0, 0.14, 0.28]) {
+      const gx = t.x + ux * (baseOffset + extraDist);
+      const gz = t.z + uz * (baseOffset + extraDist);
+      if (Math.hypot(gx, gz) > arenaRadius * 0.94) continue;
+      if (validateHandPlacement(gx, gz, guardRotY)) {
+        bestGuard = { x: gx, z: gz, rotY: guardRotY, twoHands: false };
+        break;
+      }
+    }
+  }
+
+  // Decide tactic: Boss/Genius/Online Bot favors Hand Bank, Hand Guard & Songket skills
   let kind: BossTurnPlan['kind'] = 'direct';
   const minSafeClearance = input.avoidGarip ? CAP_RADIUS * 2.45 : CAP_RADIUS * 2.15;
   const bankHasClearLane = Boolean(bestBank && bestBank.clearance >= minSafeClearance);
 
   if (input.songketOnly || inMenimpangPhase || isJambanShot) {
     kind = 'songket';
+  } else if (isPinpoint && input.avoidGarip) {
+    if (corridorBlocked) {
+      kind = 'songket';
+    } else if (rng() < 0.55) {
+      kind = 'songket';
+    } else if (bestGuard && rng() < 0.55) {
+      kind = 'hand_guard';
+    } else {
+      kind = 'direct';
+    }
   } else if (input.avoidGarip) {
-    if (bestBank && bankHasClearLane && rng() < 0.52) {
+    if (corridorBlocked) {
+      // Obstructed/hard shot: strictly use Hand Bank around obstacles or Songket lob over them
+      kind = bestBank && bankHasClearLane && rng() < 0.52 ? 'hand_bank' : 'songket';
+    } else if (bestGuard && rng() < 0.34) {
+      kind = 'hand_guard';
+    } else if (bestBank && bankHasClearLane && rng() < 0.5) {
       kind = 'hand_bank';
     } else {
       kind = 'songket';
@@ -224,6 +267,29 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
     kind = 'hand_bank';
   } else if (corridorBlocked || rng() < 0.68) {
     kind = 'songket';
+  }
+
+  if (kind === 'hand_guard' && bestGuard) {
+    const baseAngle = Math.atan2(dz, dx);
+    const finalAngle = willMissOrGarip
+      ? pickSafeMissAngle(s, baseAngle, directDist + 0.4, otherCaps, 0.14 + rng() * 0.1)
+      : isPinpoint
+        ? baseAngle
+        : baseAngle + (rng() - 0.5) * 0.015;
+    const power = computeShotPower(directDist, surface, false, 0.92);
+
+    return {
+      kind: 'hand_guard',
+      willMissOrGarip,
+      handPlacement: bestGuard,
+      shotParams: {
+        directionX: Math.cos(finalAngle),
+        directionZ: Math.sin(finalAngle),
+        power,
+        elevation: 0.05,
+        spin: 0,
+      },
+    };
   }
 
   if (kind === 'hand_bank' && bestBank) {
@@ -267,7 +333,7 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
 
   if (kind === 'songket') {
     const baseAngle = Math.atan2(dz, dx);
-    let finalAngle = baseAngle + (rng() - 0.5) * 0.018;
+    let finalAngle = isPinpoint ? baseAngle : baseAngle + (rng() - 0.5) * 0.018;
     let elevation = inMenimpangPhase
       ? (22 * Math.PI) / 180
       : isJambanShot
@@ -313,9 +379,9 @@ export function planBossStage8Turn(input: BossPlanInput): BossTurnPlan {
     };
   }
 
-  // Direct shot (with 50% lethal accuracy vs 50% Garip / off-target miss)
+  // Direct shot
   const baseAngle = Math.atan2(dz, dx);
-  let finalAngle = baseAngle + (rng() - 0.5) * 0.02;
+  let finalAngle = isPinpoint ? baseAngle : baseAngle + (rng() - 0.5) * 0.02;
   let power = computeShotPower(directDist, surface, false, 0.9);
 
   if (willMissOrGarip) {

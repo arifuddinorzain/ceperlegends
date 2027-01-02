@@ -1628,6 +1628,7 @@ export class GameStateManager {
         missOrGaripChance: smartAiCfg.missOrGaripChance,
         songketOnly: smartAiCfg.songketOnly,
         avoidGarip: smartAiCfg.avoidGarip,
+        useHandGuard: smartAiCfg.useHandGuard,
         inMenimpangPhase: this.inMenimpangPhase,
         isJambanShot: this.targetMgr.pairs.length === 1,
         validateHandPlacement: (x, z, rotY) =>
@@ -1641,7 +1642,7 @@ export class GameStateManager {
           ).valid,
       });
 
-      if (plan.kind === 'hand_bank' && plan.handPlacement) {
+      if ((plan.kind === 'hand_bank' || plan.kind === 'hand_guard') && plan.handPlacement) {
         this.pendingAiPlan = plan;
         this.handCtrl.commitPlacement(
           plan.handPlacement.x,
@@ -1650,7 +1651,12 @@ export class GameStateManager {
           plan.handPlacement.twoHands
         );
         this.audio.playUiClick();
-        this.setBanner(`${this.getOpponentUpper()} MELETAK TANGAN! (PANTULAN)`, 1.5);
+        this.setBanner(
+          plan.kind === 'hand_guard'
+            ? `${this.getOpponentUpper()} GUNA TANGAN HADANG!`
+            : `${this.getOpponentUpper()} MELETAK TANGAN! (PANTULAN)`,
+          1.5
+        );
         this.stateTimer = 0.72;
         this.emitHud();
         return;

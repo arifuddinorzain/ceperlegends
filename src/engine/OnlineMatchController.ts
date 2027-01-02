@@ -23,14 +23,32 @@ function isLocalDevHost(): boolean {
   );
 }
 
-const ONLINE_CHALLENGERS = [
+export const ONLINE_CHALLENGERS = [
   'HafizPro_99',
   'AinaLegend',
   'ZackCeper',
   'FikriFlick',
   'SyazaNova',
   'DanialKampung',
-];
+  'AmirulKing',
+  'NadiaSniper',
+  'FaizChampion',
+  'IrfanTokDalang',
+  'BalqisPro',
+  'RizalHero',
+  'SofeaAce',
+  'KhairulMaster',
+  'FarahKilat',
+  'HakimShadow',
+] as const;
+
+export function pickRandomOnlineChallenger(rng: () => number = Math.random): string {
+  const idx = Math.min(
+    ONLINE_CHALLENGERS.length - 1,
+    Math.max(0, Math.floor(rng() * ONLINE_CHALLENGERS.length))
+  );
+  return ONLINE_CHALLENGERS[idx];
+}
 
 const ONLINE_CHALLENGER_SKIN_POOL = [
   'vintage_cola',
@@ -1236,8 +1254,7 @@ export class OnlineMatchController {
       this.cloudClient?.unsubscribe(this.getMqttTopic('q1v1'));
       this.ntfyClient?.unsubscribeTopics([this.getNtfyTopic('q1v1')]);
       this.closeWsOnly();
-      const oppName =
-        ONLINE_CHALLENGERS[Math.floor(Math.random() * ONLINE_CHALLENGERS.length)];
+      const oppName = pickRandomOnlineChallenger();
       const oppSkinId =
         ONLINE_CHALLENGER_SKIN_POOL[
           Math.floor(Math.random() * ONLINE_CHALLENGER_SKIN_POOL.length)
