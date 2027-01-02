@@ -25,7 +25,12 @@ import { MENIMBANG_HAND_Y, MenimbangController } from '../engine/MenimbangContro
 import { CeperCap, CeperController } from '../engine/CeperController';
 import { evaluateGaripCollision } from '../engine/GaripRule';
 import { getSmartAiMissChance, getSmartAiPlanConfig, planBossStage8Turn } from '../engine/BossAiPlanner';
-import { ONLINE_CHALLENGERS, pickRandomOnlineChallenger } from '../engine/OnlineMatchController';
+import {
+  DUMMY_ONLINE_PLAYERS,
+  ONLINE_CHALLENGERS,
+  OnlineMatchController,
+  pickRandomOnlineChallenger,
+} from '../engine/OnlineMatchController';
 import { GA_MEASUREMENT_ID, trackGameEvent } from '../utils/analytics';
 import { ToxicSlimeController } from '../engine/ToxicSlimeController';
 import { MenuShowcaseManager } from '../engine/MenuShowcaseManager';
@@ -1170,8 +1175,10 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
     expect(audio.getBgmTrackUrl()).toBe('./audio/war-anthem.mp3');
     expect(audio.getGaripVoiceUrl()).toBe('./audio/garip.mp3');
     expect(audio.getMaghribVoiceUrl()).toBe('./audio/maghrib.wav');
+    expect(audio.getKelasVoiceUrl()).toBe('./audio/kelas.wav');
     expect(() => audio.playGarip()).not.toThrow();
     expect(() => audio.playMaghribVoice()).not.toThrow();
+    expect(() => audio.playKelasVoice()).not.toThrow();
 
     audio.setBattleIntensity(0.8);
     expect(audio.getBattleIntensity()).toBe(0.8);
@@ -2634,6 +2641,95 @@ describe('GaripRule (Pantul & Sasaran Terkena Ceper Lain)', () => {
 
     expect(sawSongket).toBe(true);
     expect(sawDirectOrGuard).toBe(true);
+  });
+
+  it('includes 10 dummy online players in the live online presence count', () => {
+    expect(DUMMY_ONLINE_PLAYERS).toBe(10);
+    const ctrl = new OnlineMatchController();
+    expect(ctrl.getOnlineUserCount()).toBe(11);
+  });
+
+  it('Tournament Stage 2 uses Hand Bank & Songket with 100% accuracy around obstacles, avoids Garip, and always tosses high in Menimbang', async () => {
+    expect(
+      getSmartAiPlanConfig({
+        mode: 'vs_tournament',
+        activeTournamentStage: 2,
+        onlineSession: null,
+      })
+    ).toEqual({
+      missOrGaripChance: 0,
+      avoidGarip: true,
+      useHandGuard: true,
+      useHandBankWhenPinpoint: true,
+    });
+
+    const arena = getArena('kampung');
+    const shooterPos = { x: -1.4, z: 1.5 };
+    const targetPos = { x: 1.4, z: -1.2 };
+    let sawSongket = false;
+    let sawHandBank = false;
+
+    for (let i = 0; i < 120; i++) {
+      let rngState = 2222 + i * 157;
+      const seededRng = () => {
+        rngState = (rngState * 1664525 + 1013904223) >>> 0;
+        return rngState / 4294967296;
+      };
+
+      const plan = planBossStage8Turn({
+        shooterPos,
+        targetPos,
+        otherCaps: [{ x: 0.0, z: 0.15 }], // obstacle blocking direct floor lane
+        surface: arena.surface,
+        arenaRadius: arena.arenaRadius,
+        handWallThick: 0.24,
+        inMenimpangPhase: false,
+        isJambanShot: false,
+        validateHandPlacement: () => true,
+        rng: seededRng,
+        missOrGaripChance: 0,
+        avoidGarip: true,
+        useHandGuard: true,
+        useHandBankWhenPinpoint: true,
+      });
+
+      expect(plan.willMissOrGarip).toBe(false);
+      expect(plan.kind === 'hand_bank' || plan.kind === 'songket').toBe(true);
+      if (plan.kind === 'songket') sawSongket = true;
+      if (plan.kind === 'hand_bank') {
+        sawHandBank = true;
+        expect(plan.handPlacement).toBeDefined();
+      }
+    }
+
+    expect(sawSongket).toBe(true);
+    expect(sawHandBank).toBe(true);
+
+    // Verify weak Menimbang mode always tosses high outside green zone
+    const physics = new CeperPhysics();
+    await physics.init(arena.surface);
+    const scene = new THREE.Scene();
+    const ceperCtrl = new CeperController(scene, physics);
+    const menimbangCtrl = new MenimbangController(scene, ceperCtrl);
+    const skin = getCapSkin('vintage_cola');
+    const caps = [0, 1, 2, 3, 4].map((idx) =>
+      ceperCtrl.spawnCap({
+        role: 'player',
+        label: `Cap ${idx}`,
+        skin,
+        position: [idx * 0.5, CAP_HEIGHT * 0.5 + 0.005, 0],
+        surface: arena.surface,
+      })
+    );
+
+    menimbangCtrl.start(caps, arena.surface, 2, true, false, true);
+    for (let step = 0; step < 240 && menimbangCtrl.stage !== 'tossing' && menimbangCtrl.stage !== 'catching'; step++) {
+      menimbangCtrl.update(1 / 60, step / 60);
+    }
+    expect(menimbangCtrl.stage === 'tossing' || menimbangCtrl.stage === 'catching').toBe(true);
+    expect(menimbangCtrl.lastTossWasGreen).toBe(false);
+    expect(menimbangCtrl.meterValue).toBeGreaterThanOrEqual(0.84);
+    physics.dispose();
   });
 });
 

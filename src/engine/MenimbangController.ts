@@ -103,6 +103,7 @@ export class MenimbangController {
   private finishHoldTimer = 0;
   private difficultyLevel = 1;
   private isBot = false;
+  private weakBotMenimbang = false;
   private isRemoteViewer = false;
   private botTargetDelay = 0;
   private botAimNoiseX = 0;
@@ -603,11 +604,13 @@ export class MenimbangController {
     surface: SurfacePhysicsConfig,
     difficultyLevel: number,
     isBot: boolean,
-    isRemoteViewer = false
+    isRemoteViewer = false,
+    weakBotMenimbang = false
   ): void {
     this.activeSurface = surface;
     this.difficultyLevel = difficultyLevel;
     this.isBot = isBot;
+    this.weakBotMenimbang = weakBotMenimbang;
     this.isRemoteViewer = isRemoteViewer;
     this.caughtCount = 0;
     this.totalCaps = Math.max(1, caps.length);
@@ -1008,7 +1011,12 @@ export class MenimbangController {
 
       if (this.isBot) {
         this.botMeterTimer -= dt;
-        if (
+        if (this.weakBotMenimbang) {
+          // Weak Menimbang opponent always over-powers into the red high-toss zone outside green
+          if (this.botMeterTimer <= 0 && (this.meterValue >= 0.85 || this.stageTimer > 2.4)) {
+            this.toss(Math.random, Math.max(0.88, this.meterValue));
+          }
+        } else if (
           this.botMeterTimer <= 0 &&
           (this.difficultyLevel < 4 || this.isMeterInGreen() || this.stageTimer > 2.6)
         ) {
@@ -1059,7 +1067,9 @@ export class MenimbangController {
       }
       if (priorityCap) {
         if (Math.random() < dt * 2.5) {
-          const errScale = Math.max(0.06, 0.28 - this.difficultyLevel * 0.025);
+          const errScale = this.weakBotMenimbang
+            ? 0.38
+            : Math.max(0.06, 0.28 - this.difficultyLevel * 0.025);
           this.botAimNoiseX = (Math.random() - 0.5) * errScale;
           this.botAimNoiseZ = (Math.random() - 0.5) * errScale;
         }
@@ -1074,7 +1084,9 @@ export class MenimbangController {
     const prevX = this.handX;
     const prevZ = this.handZ;
     const followRate = this.isBot
-      ? Math.min(12.5, 5.2 + this.difficultyLevel * 0.85)
+      ? this.weakBotMenimbang
+        ? 3.8
+        : Math.min(12.5, 5.2 + this.difficultyLevel * 0.85)
       : 18.0;
     const alpha = 1 - Math.exp(-followRate * dt);
     this.handX = THREE.MathUtils.lerp(this.handX, this.targetHandX, alpha);

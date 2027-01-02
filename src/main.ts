@@ -65,7 +65,7 @@ async function bootstrap(): Promise<void> {
   // Warm core avatar images while Rapier WASM chunk downloads & compiles
   if (typeof Image !== 'undefined') {
     for (const url of [
-      '/assets/player-avatar.png?v=4',
+      '/assets/player-avatar.png?v=5',
       '/assets/modes/bot-character.png',
       '/assets/modes/online-character.png',
     ]) {

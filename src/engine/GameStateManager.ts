@@ -1353,7 +1353,7 @@ export class GameStateManager {
         activeShooter,
         targetCap ?? null
       );
-      const playedMaghribNow = this.maybePlayKampungMaghribVoice();
+      const playedArenaVoice = this.maybePlayArenaRound2Voice();
       this.shootCtrl.setState(
         true,
         activeShooter,
@@ -1363,11 +1363,13 @@ export class GameStateManager {
       this.setBanner(
         activatedToxicNow
           ? '☣ BOS AKTIFKAN CEPER TOKSIK! ELAK LENDIR HIJAU!'
-          : playedMaghribNow
+          : playedArenaVoice === 'kampung'
             ? '🏠 "Dah, dahlah tu, dah nak maghrib ni..."'
-            : customBanner ??
-                `${this.getCurrentTurnNameBM()}: Tembak ${this.targetMgr.currentTarget?.label ?? ''}`,
-        activatedToxicNow || playedMaghribNow ? 3.2 : 2.2
+            : playedArenaVoice === 'kelas'
+              ? '🏫 "Ingat ya semua, kerja sekolah jangan lupa siapkan."'
+              : customBanner ??
+                  `${this.getCurrentTurnNameBM()}: Tembak ${this.targetMgr.currentTarget?.label ?? ''}`,
+        activatedToxicNow || playedArenaVoice ? 3.2 : 2.2
       );
     } else {
       this.toxicCtrl.clear();
@@ -1442,7 +1444,7 @@ export class GameStateManager {
         activeShooter,
         menimpangTarget
       );
-      const playedMaghribNow = this.maybePlayKampungMaghribVoice();
+      const playedArenaVoice = this.maybePlayArenaRound2Voice();
       this.shootCtrl.setState(
         true,
         activeShooter,
@@ -1452,9 +1454,11 @@ export class GameStateManager {
       this.setBanner(
         activatedToxicNow
           ? '☣ BOS AKTIFKAN CEPER TOKSIK! ELAK LENDIR HIJAU!'
-          : playedMaghribNow
+          : playedArenaVoice === 'kampung'
             ? '🏠 "Dah, dahlah tu, dah nak maghrib ni..."'
-            : 'FASA MENIMPANG! Jentik ceper supaya bertindih',
+            : playedArenaVoice === 'kelas'
+              ? '🏫 "Ingat ya semua, kerja sekolah jangan lupa siapkan."'
+              : 'FASA MENIMPANG! Jentik ceper supaya bertindih',
         3.2
       );
     } else {
@@ -1541,18 +1545,21 @@ export class GameStateManager {
     this.emitHud();
   }
 
-  private maybePlayKampungMaghribVoice(): boolean {
-    if (
-      this.arena.id === 'kampung' &&
-      this.scoring.round === 2 &&
-      this.isHumanControl() &&
-      !this.maghribSpokenThisMatch
-    ) {
+  private maybePlayArenaRound2Voice(): 'kampung' | 'kelas' | null {
+    if (this.scoring.round !== 2 || !this.isHumanControl() || this.maghribSpokenThisMatch) {
+      return null;
+    }
+    if (this.arena.id === 'kampung') {
       this.maghribSpokenThisMatch = true;
       this.audio.playMaghribVoice();
-      return true;
+      return 'kampung';
     }
-    return false;
+    if (this.arena.id === 'kelas') {
+      this.maghribSpokenThisMatch = true;
+      this.audio.playKelasVoice();
+      return 'kelas';
+    }
+    return null;
   }
 
   private maybeActivateBossToxicForPlayerTurn(
@@ -1629,6 +1636,7 @@ export class GameStateManager {
         songketOnly: smartAiCfg.songketOnly,
         avoidGarip: smartAiCfg.avoidGarip,
         useHandGuard: smartAiCfg.useHandGuard,
+        useHandBankWhenPinpoint: smartAiCfg.useHandBankWhenPinpoint,
         inMenimpangPhase: this.inMenimpangPhase,
         isJambanShot: this.targetMgr.pairs.length === 1,
         validateHandPlacement: (x, z, rotY) =>
@@ -3036,12 +3044,17 @@ export class GameStateManager {
     this.shootCtrl.suppressLeftClick = this.isHumanControl();
 
     this.remoteHandDirty = false;
+    const isStage2WeakMenimbang =
+      this.mode === 'vs_tournament' &&
+      this.activeTournamentStage === 2 &&
+      !this.isHumanControl();
     this.menimbangCtrl.start(
       this.targetMgr.allFiveCaps,
       this.arena.surface,
       this.scoring.difficultyLevel,
       !this.isHumanControl() && !this.isWaitingRemoteOpponent(),
-      this.isWaitingRemoteOpponent()
+      this.isWaitingRemoteOpponent(),
+      isStage2WeakMenimbang
     );
 
     this.cameraCtrl.clearTargetFocus();

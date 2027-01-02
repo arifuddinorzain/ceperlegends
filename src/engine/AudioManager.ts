@@ -4,6 +4,7 @@ import { isMobileDevice } from '../utils/device';
 export const BGM_TRACK_URL = './audio/war-anthem.mp3';
 export const GARIP_VOICE_URL = './audio/garip.mp3';
 export const MAGHRIB_VOICE_URL = './audio/maghrib.wav';
+export const KELAS_VOICE_URL = './audio/kelas.wav';
 
 export class AudioManager {
   private ctx: AudioContext | null = null;
@@ -19,6 +20,8 @@ export class AudioManager {
   private garipLoading = false;
   private maghribBuffer: AudioBuffer | null = null;
   private maghribLoading = false;
+  private kelasBuffer: AudioBuffer | null = null;
+  private kelasLoading = false;
 
   private masterVolume = 0.8;
   private sfxVolume = 0.85;
@@ -44,6 +47,10 @@ export class AudioManager {
     return MAGHRIB_VOICE_URL;
   }
 
+  public getKelasVoiceUrl(): string {
+    return KELAS_VOICE_URL;
+  }
+
   public unlock(): void {
     if (typeof window === 'undefined') return;
     if (!this.ctx) {
@@ -67,12 +74,16 @@ export class AudioManager {
       this.setupBgmPlayer();
       void this.preloadGaripVoice();
       void this.preloadMaghribVoice();
+      void this.preloadKelasVoice();
     } else {
       if (!this.garipBuffer && !this.garipLoading) {
         void this.preloadGaripVoice();
       }
       if (!this.maghribBuffer && !this.maghribLoading) {
         void this.preloadMaghribVoice();
+      }
+      if (!this.kelasBuffer && !this.kelasLoading) {
+        void this.preloadKelasVoice();
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -479,6 +490,17 @@ export class AudioManager {
     }
   }
 
+  private async preloadKelasVoice(): Promise<void> {
+    if (!this.ctx || this.kelasBuffer || this.kelasLoading) return;
+    this.kelasLoading = true;
+    try {
+      const decoded = await this.preloadVoiceClip(KELAS_VOICE_URL);
+      if (decoded) this.kelasBuffer = decoded;
+    } finally {
+      this.kelasLoading = false;
+    }
+  }
+
   public playGarip(): void {
     const nowMs = Date.now();
     if (nowMs - this.lastGaripTime < 700) return;
@@ -523,16 +545,16 @@ export class AudioManager {
     this.speakFallback('Garip!', 1.08, 1.05);
   }
 
-  /**
-   * Plays the kampung call ("Dah, dahlah tu, dah nak maghrib ni.")
-   * when playing round 2 on Halaman Rumah Kampung.
-   */
-  public playMaghribVoice(): void {
+  private playVoiceClip(
+    buffer: AudioBuffer | null,
+    url: string,
+    fallbackText: string
+  ): void {
     this.unlock();
 
-    if (this.ctx && this.sfxGain && this.maghribBuffer) {
+    if (this.ctx && this.sfxGain && buffer) {
       const src = this.ctx.createBufferSource();
-      src.buffer = this.maghribBuffer;
+      src.buffer = buffer;
       src.playbackRate.value = 1.0;
 
       const voiceGain = this.ctx.createGain();
@@ -545,17 +567,37 @@ export class AudioManager {
     }
 
     if (typeof Audio !== 'undefined') {
-      const el = new Audio(MAGHRIB_VOICE_URL);
+      const el = new Audio(url);
       el.volume = Math.min(1, Math.max(0, this.masterVolume * this.sfxVolume));
-      void el
-        .play()
-        .catch(() =>
-          this.speakFallback('Dah, dahlah tu, dah nak maghrib ni.', 0.94, 0.95)
-        );
+      void el.play().catch(() => this.speakFallback(fallbackText, 0.96, 1.0));
       return;
     }
 
-    this.speakFallback('Dah, dahlah tu, dah nak maghrib ni.', 0.94, 0.95);
+    this.speakFallback(fallbackText, 0.96, 1.0);
+  }
+
+  /**
+   * Plays the kampung call ("Dah, dahlah tu, dah nak maghrib ni.")
+   * when playing round 2 on Halaman Rumah Kampung.
+   */
+  public playMaghribVoice(): void {
+    this.playVoiceClip(
+      this.maghribBuffer,
+      MAGHRIB_VOICE_URL,
+      'Dah, dahlah tu, dah nak maghrib ni.'
+    );
+  }
+
+  /**
+   * Plays the classroom teacher's call ("Ingat ya semua, kerja sekolah jangan lupa siapkan.")
+   * when playing round 2 in the Dalam Kelas arena.
+   */
+  public playKelasVoice(): void {
+    this.playVoiceClip(
+      this.kelasBuffer,
+      KELAS_VOICE_URL,
+      'Ingat ya semua, kerja sekolah jangan lupa siapkan.'
+    );
   }
 
   private speakFallback(text: string, rate: number, pitch: number): void {

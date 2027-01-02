@@ -297,7 +297,7 @@ export class UIManager {
    */
   public preloadEssentialAssets(): void {
     getCapTextures(getCapSkin(this.game.progress.selectedSkinId));
-    void this.preloadImageAsset('/assets/player-avatar.png?v=4');
+    void this.preloadImageAsset('/assets/player-avatar.png?v=5');
     void this.preloadImageAsset('/assets/modes/bot-character.png');
     void this.preloadImageAsset('/assets/modes/online-character.png');
   }
@@ -320,7 +320,7 @@ export class UIManager {
 
     // 1. Prioritize lightweight UI artwork first, deferring the 1.1 MB tournament map last
     const priorityImages = [
-      '/assets/player-avatar.png?v=4',
+      '/assets/player-avatar.png?v=5',
       '/assets/modes/online-character.png',
       '/assets/modes/bot-character.png',
       '/assets/parchment-note.png',
@@ -425,7 +425,7 @@ export class UIManager {
     await Promise.all([
       this.preloadImageAsset('/assets/modes/bot-character.png'),
       this.preloadImageAsset('/assets/modes/online-character.png'),
-      this.preloadImageAsset('/assets/player-avatar.png?v=4'),
+      this.preloadImageAsset('/assets/player-avatar.png?v=5'),
       this.preloadImageAsset('/assets/parchment-note.png'),
     ]);
 
@@ -2350,16 +2350,14 @@ export class UIManager {
       valRoundsEl.textContent = `${stageCfg.rounds} Pusingan`;
       valRewardEl.className = `tourn-paper-val tourn-reward-label reward-text-${effectiveReward}`;
       valRewardEl.innerHTML = this.getRewardDetailHtml(effectiveReward, stageCfg.rewardCoins);
-      const perkLabel =
-        stageCfg.stage === 8 ? 'Lendir Hijau' : stageCfg.stage === 5 ? 'Genius' : 'Tiada';
-      const perkClass =
-        stageCfg.stage === 8
-          ? 'is-toxic-perk'
-          : stageCfg.stage === 5
-            ? 'is-genius-perk'
-            : 'is-no-perk';
-      valPerkEl.className = `tourn-paper-val ${perkClass}`;
-      valPerkEl.textContent = perkLabel;
+      const stagePerks: Record<number, { label: string; cls: string }> = {
+        2: { label: 'Bekas Juara', cls: 'is-champ-perk' },
+        5: { label: 'Genius', cls: 'is-genius-perk' },
+        8: { label: 'Lendir Hijau', cls: 'is-toxic-perk' },
+      };
+      const perk = stagePerks[stageCfg.stage] ?? { label: 'Tiada', cls: 'is-no-perk' };
+      valPerkEl.className = `tourn-paper-val ${perk.cls}`;
+      valPerkEl.textContent = perk.label;
 
       startBtnEl.classList.toggle('btn-trad-primary', isStageUnlocked);
       startBtnEl.classList.toggle('is-stage-locked', !isStageUnlocked);
@@ -3247,7 +3245,7 @@ export class UIManager {
     onStartMatch: () => void;
   }): void {
     const arenaBgUrl = this.renderArenaThumbnail(cfg.arenaId);
-    const playerAvatarSrc = '/assets/player-avatar.png?v=4';
+    const playerAvatarSrc = '/assets/player-avatar.png?v=5';
     const isOnline = cfg.mode === 'vs_online';
 
     this.modalEl.classList.remove('hidden');

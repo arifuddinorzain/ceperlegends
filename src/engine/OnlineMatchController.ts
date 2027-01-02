@@ -42,6 +42,8 @@ export const ONLINE_CHALLENGERS = [
   'HakimShadow',
 ] as const;
 
+export const DUMMY_ONLINE_PLAYERS = 10;
+
 export function pickRandomOnlineChallenger(rng: () => number = Math.random): string {
   const idx = Math.min(
     ONLINE_CHALLENGERS.length - 1,
@@ -100,7 +102,7 @@ export class OnlineMatchController {
   private presenceReconnectTimer = 0;
   private presencePingTimer = 0;
   private presencePeers = new Map<string, number>();
-  private onlineUserCount = 1;
+  private onlineUserCount = 1 + DUMMY_ONLINE_PLAYERS;
   private presenceListeners = new Set<(count: number) => void>();
   private bc: BroadcastChannel | null = null;
   private cloudClient: MqttWsClient | null = null;
@@ -156,10 +158,10 @@ export class OnlineMatchController {
     };
   }
 
-  private setOnlineUserCount(count: number): void {
-    const clamped = Math.max(1, Math.round(count));
-    if (clamped === this.onlineUserCount) return;
-    this.onlineUserCount = clamped;
+  private setOnlineUserCount(realCount: number): void {
+    const totalCount = Math.max(1, Math.round(realCount)) + DUMMY_ONLINE_PLAYERS;
+    if (totalCount === this.onlineUserCount) return;
+    this.onlineUserCount = totalCount;
     this.presenceListeners.forEach((cb) => cb(this.onlineUserCount));
   }
 
